@@ -11,7 +11,18 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY common /app/common
 COPY hive /app/hive
 COPY scripts /app/scripts
-COPY domain-kits/generated /app/domain-kits/generated
+COPY domain-kits/compiler /app/domain-kits/compiler
+COPY domain-kits/sheets /app/domain-kits/sheets
+
+# Compiled kits are build output (gitignored), so the image compiles every
+# sheet itself; the entrypoint then registers whatever this produced.
+RUN mkdir -p /app/domain-kits/generated \
+    && for sheet in /app/domain-kits/sheets/*.yaml /app/domain-kits/sheets/*.yml; do \
+         [ -f "$sheet" ] || continue; \
+         PYTHONPATH=/app python /app/domain-kits/compiler/engine.py --sheet "$sheet" \
+           --out-dir /app/domain-kits/generated --tests-out-dir /tmp/kit-tests || exit 1; \
+       done \
+    && rm -rf /tmp/kit-tests
 COPY VERSION /app/VERSION
 
 RUN chmod +x /app/scripts/hive_docker_entrypoint.sh \
