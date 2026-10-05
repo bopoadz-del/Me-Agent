@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 
 import jsonschema
 
+from agent.swarm.grounding import build_prompt, chunk_evidence, parse_reply
 from agent.swarm.registry import BlockRegistry
 from agent.swarm.tools import TOOL_REGISTRY, AirGapError
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
@@ -71,6 +72,7 @@ def _child_worker(
     block_payload: dict[str, Any],
     step_payload: dict[str, Any],
     evidence_paths: list[str],
+    context: dict[str, Any],
     child_env: dict[str, str],
     result_queue: Queue,
 ) -> None:
@@ -85,38 +87,54 @@ def _child_worker(
             result_queue.put({"ok": True, "output": harness})
             return
         llm = _child_llm()
-        evidence_text = ""
+        documents: list[tuple[str, str]] = []
         for path in evidence_paths:
             if path and os.path.isfile(path):
                 from agent.swarm.tools import file_reader
 
                 try:
-                    evidence_text += file_reader(path) + "\n"
+                    text = file_reader(path)
                 except PermissionError:
-                    evidence_text += Path(path).read_text(encoding="utf-8") + "\n"
-        prompt = f"{step.prompt_scope}\nEvidence:\n{evidence_text}"
-        system = block.system_prompt_template
+                    text = Path(path).read_text(encoding="utf-8")
+                documents.append((Path(path).name, text))
+        chunks = chunk_evidence(documents)
         for tool_name in step.tool_set or block.tools:
             fn = TOOL_REGISTRY.get(tool_name)
             if fn is None:
                 continue
-            if tool_name == "file_reader" and evidence_paths:
-                for p in evidence_paths:
-                    try:
-                        evidence_text += fn(p) + "\n"
-                    except PermissionError:
-                        continue
-            elif tool_name == "calculator":
+            if tool_name == "calculator":
                 from agent.swarm.tools import calculator
 
-                for token in evidence_text.replace(",", " ").split():
-                    if any(c.isdigit() for c in token):
-                        try:
-                            calculator(token)
-                        except Exception:  # noqa: BLE001
-                            continue
-        raw = llm.generate(prompt, system, format="json")
-        result_queue.put({"ok": True, "output": raw})
+                for chunk in chunks:
+                    for token in chunk.text.replace(",", " ").split():
+                        if any(c.isdigit() for c in token):
+                            try:
+                                calculator(token)
+                            except Exception:  # noqa: BLE001
+                                continue
+        needs_citation = bool(block.evidence_standard) and bool(chunks)
+        feedback = ""
+        result: dict[str, Any] = {}
+        citations: list[dict[str, str]] = []
+        for _attempt in range(2):
+            prompt = build_prompt(
+                step.prompt_scope, chunks, context, block.output_json_schema, feedback
+            )
+            raw = llm.generate(prompt, block.system_prompt_template, format="json")
+            if not isinstance(raw, dict):
+                feedback = "the reply was not a JSON object"
+                continue
+            result, citations = parse_reply(raw, chunks, block.output_json_schema)
+            try:
+                jsonschema.validate(instance=result, schema=block.output_json_schema)
+            except jsonschema.ValidationError as exc:
+                feedback = f"result does not match the output schema: {exc.message}"
+                continue
+            if needs_citation and not citations:
+                feedback = "cite the numbers of the evidence lines you used"
+                continue
+            break
+        result_queue.put({"ok": True, "output": result, "citations": citations})
     except AirGapError as exc:
         result_queue.put({"ok": False, "output": {"reason": str(exc).lower()}})
     except Exception as exc:  # noqa: BLE001 — child boundary
@@ -221,6 +239,7 @@ class SubAgentSpawner:
                         block.model_dump(mode="json"),
                         step.model_dump(mode="json"),
                         evidence_paths,
+                        context,
                         child_env,
                         result_queue,
                     ),
@@ -277,6 +296,16 @@ class SubAgentSpawner:
                     status = self._validate_output(block, output)
                 except Exception:  # noqa: BLE001
                     status = "failed"
+        grounded = payload.get("citations")
+        if isinstance(grounded, list) and status == "passed":
+            if block.evidence_standard and evidence_paths and not grounded:
+                status = "failed"
+                output = {
+                    "reason": f"evidence required: {block.evidence_standard.strip()} "
+                    "(no evidence line was cited)"
+                }
+            elif grounded and "citations" not in output:
+                output = {**output, "citations": grounded}
         return StepOutput(
             step_id=step.step_id,
             block_id=step.block_id,

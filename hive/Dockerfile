@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY common /app/common
 COPY hive /app/hive
 COPY scripts /app/scripts
+COPY domain-kits/generated /app/domain-kits/generated
 COPY VERSION /app/VERSION
 
 RUN chmod +x /app/scripts/hive_docker_entrypoint.sh \

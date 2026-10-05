@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from common.models.schemas import AuthProof, BlockDef, HiveMessage
 from common.storage.db import open_db
 from hive import auth as hive_auth
+from hive import blocks as hive_blocks
 from hive import sync as hive_sync
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -126,40 +127,16 @@ def create_app(
     ):
         if claims.get("role") != "admin":
             raise HTTPException(status_code=403, detail="admin role required")
-        changed = False
-        for block in blocks:
-            existing = db.execute(
-                "SELECT def_json, version_clock FROM block_registry WHERE block_id = ?",
-                (block.block_id,),
-            ).fetchone()
-            if existing is None:
-                payload = block.model_dump(mode="json")
-                db.execute(
-                    "INSERT INTO block_registry(block_id, def_json, version_clock) VALUES (?, ?, ?)",
-                    (block.block_id, json.dumps(payload), block.version_clock),
-                )
-                changed = True
-                continue
-            prev = json.loads(existing["def_json"])
-            new_payload = block.model_dump(mode="json")
-            if prev != new_payload:
-                new_clock = int(existing["version_clock"]) + 1
-                new_payload["version_clock"] = new_clock
-                db.execute(
-                    "UPDATE block_registry SET def_json = ?, version_clock = ? WHERE block_id = ?",
-                    (json.dumps(new_payload), new_clock, block.block_id),
-                )
-                changed = True
-        db.commit()
+        changed = hive_blocks.upsert_blocks(db, blocks)
         if changed:
             msg = {
                 "msg_type": "block_update",
                 "session_id": "admin",
-                "payload": {"blocks": [b.model_dump(mode="json") for b in blocks]},
+                "payload": {"blocks": [b.model_dump(mode="json") for b in changed]},
                 "vector_clock": hive_sync.hive_vector_clock(db),
             }
             await _publish(msg)
-        return {"status": "ok", "changed": changed}
+        return {"status": "ok", "changed": bool(changed)}
 
     async def _v2_not_implemented() -> JSONResponse:
         return JSONResponse(status_code=501, content={"detail": "V2"})

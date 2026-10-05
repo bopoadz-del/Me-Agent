@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from collections import deque
@@ -48,6 +49,52 @@ def _topological_sort(blocks: list[Any]) -> list[Any]:
     return ordered
 
 
+_WORD = re.compile(r"[a-z0-9]+")
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in _WORD.findall(text.lower()) if len(w) >= 3}
+
+
+def _related(a: str, b: str) -> bool:
+    """Same word up to inflection: one is a prefix of the other ("tariff"/"tariffs")."""
+    return a.startswith(b) or b.startswith(a)
+
+
+def _relevance(mission_words: set[str], block: Any) -> int:
+    """Mission words that name this block, read from its id and name only."""
+    identity = _words(f"{block.block_id} {block.name}")
+    return sum(1 for w in mission_words if any(_related(w, i) for i in identity))
+
+
+def _select_blocks(natural_language: str, candidates: list[Any]) -> list[Any]:
+    """The candidates the mission names most strongly. Empty when none is named."""
+    mission_words = _words(natural_language)
+    scored = [(_relevance(mission_words, b), b) for b in candidates]
+    best = max((score for score, _ in scored), default=0)
+    if best == 0:
+        return []
+    return [b for score, b in scored if score == best]
+
+
+def _with_dependencies(selected: list[Any], registry: Any) -> tuple[list[Any], list[str]]:
+    """Close the selection over declared dependencies; report any that are missing."""
+    by_id = {b.block_id: b for b in selected}
+    missing: list[str] = []
+    pending = [dep for b in selected for dep in b.dependencies]
+    while pending:
+        dep = pending.pop()
+        if dep in by_id or dep in missing:
+            continue
+        block = registry.get(dep)
+        if block is None:
+            missing.append(dep)
+            continue
+        by_id[dep] = block
+        pending.extend(block.dependencies)
+    return list(by_id.values()), missing
+
+
 class HeadlessOrchestrator:
     def __init__(self, registry: BlockRegistry, retriever: Any, spawner: SubAgentSpawner, store: Any) -> None:
         self.registry = registry if isinstance(registry, BlockRegistry) else _wrap_registry(registry)
@@ -79,7 +126,17 @@ class HeadlessOrchestrator:
                 timeout_seconds=1,
             )
             return ExecutionPlan(mission_id=profile.mission_id, steps=[refusal])
-        selected = candidates[:1] if candidates else []
+        selected, missing = _with_dependencies(
+            _select_blocks(profile.natural_language, candidates), self.registry
+        )
+        if missing:
+            refusal = PlanStep(
+                block_id="__refusal__",
+                prompt_scope=f"missing dependency block: {', '.join(sorted(missing))}",
+                tool_set=[],
+                timeout_seconds=1,
+            )
+            return ExecutionPlan(mission_id=profile.mission_id, steps=[refusal])
         if not selected:
             refusal = PlanStep(
                 block_id="__refusal__",
@@ -149,6 +206,7 @@ class HeadlessOrchestrator:
         citations: list[Citation] = []
         confidences: list[float] = []
         evidence_paths = self._evidence_paths(plan)
+        done: dict[str, dict[str, Any]] = {}
         state = MissionState(mission_id=plan.mission_id, status="running")
         if self.store is not None:
             self.store.save_mission_state(state)
@@ -164,7 +222,15 @@ class HeadlessOrchestrator:
                 )
                 outputs.append(out)
                 self._checkpoint(plan.mission_id, out)
-                break
+                if self.store is not None:
+                    self.store.update_mission_status(plan.mission_id, "failed")
+                return ExecutionResult(
+                    mission_id=plan.mission_id,
+                    status="failure",
+                    outputs=outputs,
+                    citations=citations,
+                    confidence=0.0,
+                )
             if block.evidence_standard and not evidence_paths:
                 out = StepOutput(
                     step_id=step.step_id,
@@ -182,7 +248,10 @@ class HeadlessOrchestrator:
                     citations=[],
                     confidence=0.0,
                 )
-            out = self.spawner.run_block(step, {}, evidence_paths)
+            upstream = {
+                dep: done[dep] for dep in block.dependencies if dep in done
+            }
+            out = self.spawner.run_block(step, upstream, evidence_paths)
             outputs.append(out)
             self._checkpoint(plan.mission_id, out)
             # Rule 9 / V1.1: confidence is orchestrator-assigned from validation,
@@ -194,6 +263,9 @@ class HeadlessOrchestrator:
                 for item in raw:
                     if not isinstance(item, dict):
                         continue
+                    key = (str(item.get("source", "evidence")), str(item.get("excerpt", "")))
+                    if any((c.source, c.excerpt) == key for c in citations):
+                        continue
                     citations.append(
                         Citation(
                             source=str(item.get("source", "evidence")),
@@ -201,6 +273,7 @@ class HeadlessOrchestrator:
                             confidence=step_conf,
                         )
                     )
+            done[step.block_id] = out.output
             if out.validation_status == "failed":
                 if self.store is not None:
                     self.store.update_mission_status(plan.mission_id, "failed")
@@ -211,7 +284,15 @@ class HeadlessOrchestrator:
                     citations=citations,
                     confidence=0.0,
                 )
-        confidence = sum(confidences) / len(confidences) if confidences else 0.95
+        if not confidences:
+            return ExecutionResult(
+                mission_id=plan.mission_id,
+                status="failure",
+                outputs=outputs,
+                citations=citations,
+                confidence=0.0,
+            )
+        confidence = sum(confidences) / len(confidences)
         if self.store is not None:
             self.store.update_mission_status(plan.mission_id, "completed")
         return ExecutionResult(

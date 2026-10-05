@@ -33,23 +33,34 @@ services:
       - "11434:11434"
     volumes:
       - ollama-data:/root/.ollama
+    environment:
+      # Same variable the agent reads, so the pulled model and the called model
+      # cannot drift apart.
+      OLLAMA_PULL_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      OLLAMA_KEEP_ALIVE: "-1"
     healthcheck:
-      # `ollama list` ships with the image; curl does not necessarily. A healthcheck
-      # that depends on an absent binary never reports healthy, and agent-instance
-      # waits on service_healthy -- so the whole stack would hang on a missing curl.
-      test: ["CMD", "ollama", "list"]
+      # Healthy only once the model is pulled: agent-instance waits on this, so it
+      # never sends a generate call for a model that is not there yet. Uses the
+      # ollama CLI, never curl, which the image does not ship.
+      test: ["CMD-SHELL", "test -f /tmp/model-ready && ollama list"]
       interval: 10s
       timeout: 5s
-      retries: 30
+      retries: 60
       start_period: 60s
-    # Pull llama3.2:3b on first start (idempotent if already present)
+    # Pull the model on first start (idempotent if already present). Readiness is
+    # probed with the ollama CLI itself: the image does not ship curl, and a curl
+    # loop never exits, so the pull never ran.
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
         ollama serve &
         pid=$$!
-        until curl -sf http://localhost:11434/api/tags >/dev/null 2>&1; do sleep 1; done
-        ollama pull llama3.2:3b
+        until ollama list >/dev/null 2>&1; do sleep 1; done
+        ollama pull "$${OLLAMA_PULL_MODEL:-llama3.2:3b}"
+        # Load the weights once so the first mission step does not spend its
+        # timeout budget on a cold model load (OLLAMA_KEEP_ALIVE keeps it resident).
+        ollama run "$${OLLAMA_PULL_MODEL:-llama3.2:3b}" "ready" >/dev/null
+        touch /tmp/model-ready
         wait $$pid
     restart: unless-stopped
 
