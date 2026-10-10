@@ -2,7 +2,7 @@
 # Not the model in use -- that is config/model.env. The bake-off picks the
 # strongest candidate that passes every evidence mission inside the step
 # timeout on the CI runner; the winner is then written to config/model.env.
+# Dropped: phi3.5 (first bake-off: 5 of 6 missions failed, slowest step 60.1 s).
 llama3.2:3b
 qwen2.5:3b
-phi3.5
 qwen2.5:7b
