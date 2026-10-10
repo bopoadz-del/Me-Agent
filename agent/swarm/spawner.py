@@ -11,7 +11,7 @@ from typing import Any, Callable, Optional
 
 import jsonschema
 
-from agent.swarm.grounding import build_prompt, chunk_evidence, parse_reply
+from agent.swarm.grounding import build_prompt, chunk_evidence, parse_reply, reply_format
 from agent.swarm.registry import BlockRegistry
 from agent.swarm.tools import TOOL_REGISTRY, AirGapError
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
@@ -121,12 +121,15 @@ def _child_worker(
             prompt = build_prompt(
                 step.prompt_scope, chunks, context, block.output_json_schema, feedback
             )
-            raw = llm.generate(prompt, block.system_prompt_template, format="json")
+            # Constrained decoding: the reply can only take the block's shape.
+            raw = llm.generate(
+                prompt, block.system_prompt_template, format=reply_format(block.output_json_schema)
+            )
             if not isinstance(raw, dict):
                 feedback = "the reply was not a JSON object"
                 continue
             result, citations, unheld = parse_reply(
-                raw, chunks, block.output_json_schema, block.formulas
+                raw, chunks, block.output_json_schema, block.formulas, context
             )
             try:
                 jsonschema.validate(instance=result, schema=block.output_json_schema)
