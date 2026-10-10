@@ -220,6 +220,9 @@ def create_app(
         except Exception:
             await websocket.close(code=4401)
             return
+        finally:
+            # The session is over: the agent no longer holds the single-agent lock.
+            hive_auth.release_agent(db, agent_id)
 
     @app.on_event("shutdown")
     async def _shutdown() -> None:

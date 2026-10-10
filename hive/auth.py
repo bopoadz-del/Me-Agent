@@ -110,6 +110,12 @@ def mint_session_token(agent_id: str, jwt_key: str, *, role: Optional[str] = Non
     return jwt.encode(payload, jwt_key, algorithm=JWT_ALGORITHM)
 
 
+def release_agent(conn: sqlite3.Connection, agent_id: str) -> None:
+    """End an agent's hold on the single-agent lock (its sync socket closed)."""
+    conn.execute("UPDATE agents SET active = 0, active_until = NULL WHERE agent_id = ?", (agent_id,))
+    conn.commit()
+
+
 def mint_admin_token(jwt_key: str, ttl_seconds: int = 3600) -> str:
     key = require_jwt_key(jwt_key)
     now = int(time.time())
@@ -157,16 +163,19 @@ def verify_and_grant(
     if not hmac.compare_digest(expected, proof.proof):
         return None, 401, AUTH_FAIL_DETAIL
 
+    now_iso = datetime.now(timezone.utc).isoformat()
     other = conn.execute(
-        "SELECT agent_id FROM agents WHERE active = 1 AND agent_id != ?",
-        (proof.agent_id,),
+        "SELECT agent_id FROM agents WHERE active = 1 AND agent_id != ? "
+        "AND (active_until IS NULL OR active_until > ?)",
+        (proof.agent_id, now_iso),
     ).fetchone()
     if other is not None:
         return None, 409, "single-agent limit: another agent is active"
 
+    lease_end = datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS)
     conn.execute(
-        "UPDATE agents SET active = 1 WHERE agent_id = ?",
-        (proof.agent_id,),
+        "UPDATE agents SET active = 1, active_until = ? WHERE agent_id = ?",
+        (lease_end.isoformat(), proof.agent_id),
     )
     conn.commit()
 

@@ -11,7 +11,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
 from common.models.schemas import BlockDef, MemoryDelta, MissionState, StepOutput, SyncConflict
@@ -243,8 +243,11 @@ class SyncEngine:
         hive_url_or_factory: Any,
         session_token_or_url: Optional[str] = None,
         comms: Any = None,
+        reauth: Optional[Callable[[], str]] = None,
     ) -> None:
         self.store = store
+        #: Logs in again and returns a fresh session token (the JWT expires).
+        self.reauth = reauth
         self.agent_id = agent_id
         self.comms = comms
         if callable(hive_url_or_factory):
@@ -309,13 +312,36 @@ class SyncEngine:
                 else:
                     async with websockets.connect(ws_url) as ws:
                         await self._session(ws)
-            except Exception:
+            except Exception as exc:
                 self.mark_failure()
+                self._renew_login(exc)
                 await asyncio.sleep(2.0)
+
+    def _session_expired(self) -> bool:
+        """The session token is past (or within a minute of) its expiry. The
+        agent cannot verify the hive's signature; it only reads the expiry."""
+        import jwt
+
+        try:
+            claims = jwt.decode(self.session_token, options={"verify_signature": False})
+        except jwt.PyJWTError:
+            return True
+        return float(claims.get("exp", 0)) - time.time() < 60
+
+    def _renew_login(self, exc: BaseException) -> None:
+        """Log in again when the hive refused the session (close 4401) or the
+        token has expired. A failed login leaves the old token; the loop retries."""
+        refused = getattr(getattr(exc, "rcvd", None), "code", None) == 4401
+        if self.reauth is None or not (refused or self._session_expired()):
+            return
+        try:
+            self.session_token = self.reauth()
+        except Exception as err:  # noqa: BLE001 - the hive may be down; retry later
+            _logger.warning(f"re-authentication failed: {err}")
 
     async def _session(self, ws: Any) -> None:
         await ws.send(json.dumps({"auth": self.session_token}))
-        self.mark_success()
+        accepted = False
         while not self._stop.is_set():
             for outbound in self._drain_outbound():
                 frame = {
@@ -341,6 +367,10 @@ class SyncEngine:
                 msg = json.loads(raw)
                 self._handle_message(msg)
                 if msg.get("msg_type") == "ack":
+                    if not accepted:
+                        # Only a reply proves the hive accepted the login.
+                        accepted = True
+                        self.mark_success()
                     break
             await asyncio.sleep(0.2)
 

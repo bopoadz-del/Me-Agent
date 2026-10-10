@@ -9,7 +9,7 @@ import sqlite_vec
 
 # Local only (owner ruling 6): stock sqlite3 + sqlite-vec, no hosted fallback.
 
-CODE_SCHEMA_VERSION = 1
+CODE_SCHEMA_VERSION = 2
 
 
 def embedding_dim() -> int:
@@ -107,8 +107,17 @@ def _migration_001(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = ?", (1,))
 
 
+def _migration_002(conn: sqlite3.Connection) -> None:
+    """The single-agent lock is a lease: an agent holds it until its session
+    expires (active_until) or its sync socket closes."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(agents)")}
+    if "active_until" not in columns:
+        conn.execute("ALTER TABLE agents ADD COLUMN active_until TEXT")
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migration_001),
+    (2, _migration_002),
 ]
 
 
