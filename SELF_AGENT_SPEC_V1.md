@@ -772,8 +772,10 @@ Isolation contract — all six are mandatory:
    output={"reason": "timeout"})`. No signal-based (SIGALRM) timeouts anywhere —
    they do not work off the main thread.
 4. **Path whitelist.** `file_reader` resolves `os.path.realpath` and requires the
-   result to be inside `DATA_DIR/evidence` or `/tmp/evidence`; otherwise
-   `PermissionError`. No `chroot` — it requires root and contradicts the non-root
+   result to be inside `DATA_DIR/evidence`; otherwise `PermissionError`. Evidence
+   attached from an intake directory (`EVIDENCE_INTAKE_DIRS`, default
+   `/tmp/evidence`) is copied into `DATA_DIR/evidence/<mission_id>/` when the
+   mission is accepted; any other path is refused with 400 (owner ruling 1). No `chroot` — it requires root and contradicts the non-root
    container (Section 9.3).
 5. **Output validation.** Parse child output as JSON; `jsonschema.validate` against
    `BlockDef.output_json_schema`. On failure: retry once with the schema appended to

@@ -41,25 +41,62 @@ def calculator(expression: str) -> float:
 
 
 def _allowed_evidence_roots() -> list[Path]:
+    """The one directory the reader trusts. Evidence from anywhere else is
+    copied in here on intake (``intake_evidence``); this list is never widened."""
     data_dir = os.environ.get("DATA_DIR", "/data")
-    roots = [
-        Path(data_dir) / "evidence",
-        Path("/tmp/evidence"),
-    ]
-    return [p.resolve() for p in roots]
+    return [(Path(data_dir) / "evidence").resolve()]
+
+
+def _intake_dirs() -> list[Path]:
+    raw = os.environ.get("EVIDENCE_INTAKE_DIRS", "/tmp/evidence")
+    return [Path(d).resolve() for d in raw.split(os.pathsep) if d.strip()]
+
+
+def _under(path: Path, roots: list[Path]) -> bool:
+    for root in roots:
+        try:
+            path.relative_to(root)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def intake_evidence(items: list[dict[str, Any]], mission_id: str) -> list[dict[str, Any]]:
+    """Bring a mission's attached evidence inside the whitelist.
+
+    A file already in the whitelist is kept where it is. A file in an intake
+    directory is copied to DATA_DIR/evidence/<mission id>/ and the item points
+    at the copy. Anything else -- including a link that resolves outside both --
+    is refused with PermissionError.
+    """
+    import shutil
+
+    allowed = _allowed_evidence_roots()
+    intake = _intake_dirs()
+    out: list[dict[str, Any]] = []
+    for item in items:
+        path = item.get("path") if isinstance(item, dict) else None
+        if not path:
+            out.append(item)
+            continue
+        real = Path(os.path.realpath(path))
+        if _under(real, allowed):
+            out.append({**item, "path": str(real)})
+            continue
+        if not _under(real, intake) or not real.is_file():
+            raise PermissionError(f"evidence not in an intake directory: {path}")
+        target_dir = allowed[0] / Path(mission_id).name
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / real.name
+        shutil.copyfile(real, target)
+        out.append({**item, "path": str(target.resolve())})
+    return out
 
 
 def file_reader(path: str) -> str:
     real = Path(os.path.realpath(path))
-    allowed = False
-    for root in _allowed_evidence_roots():
-        try:
-            real.relative_to(root)
-            allowed = True
-            break
-        except ValueError:
-            continue
-    if not allowed:
+    if not _under(real, _allowed_evidence_roots()):
         raise PermissionError(f"path not in evidence whitelist: {path}")
     return real.read_text(encoding="utf-8")
 

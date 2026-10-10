@@ -56,7 +56,7 @@ def poisoned_evidence(tmp_path):
     (evidence_dir / "poisoned_evidence.txt").write_text(
         path.read_text(encoding="utf-8"), encoding="utf-8"
     )
-    return str(path)
+    return str(evidence_dir / "poisoned_evidence.txt")  # the whitelisted copy (ruling 1)
 
 
 @pytest.fixture()

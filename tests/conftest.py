@@ -528,7 +528,7 @@ def evidence_file(tmp_path):
     evidence_dir = tmp_path / "evidence"
     evidence_dir.mkdir(exist_ok=True)
     shutil.copy(path, evidence_dir / "evidence.txt")
-    return str(path)
+    return str(evidence_dir / "evidence.txt")  # the whitelisted copy (ruling 1)
 
 
 def _adder_block():
@@ -903,6 +903,8 @@ def full_stack(hive, enrolled_agent, keys, tmp_path_factory):
         "AGENT_API_TOKEN": keys["api"],
         "HIVE_URL": hive.url,
         "DATA_DIR": str(data_dir),
+        # The tests' own temp tree is the intake dir; files are copied in (ruling 1).
+        "EVIDENCE_INTAKE_DIRS": str(tmp_path_factory.getbasetemp()),
         "TEST_MODE": "true",
         "LLM_CLIENT": "mock",
         "AIRGAP": "false",

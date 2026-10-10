@@ -345,7 +345,7 @@ def _data_dir_bytes(path: str) -> int:
 
 
 def disk_over_limit(path: str = "/data") -> bool:
-    """True when the AGENT'S data directory exceeds max_disk_gb (or TEST_DISK_FULL).
+    """True when the AGENT'S data directory exceeds max_disk_gb.
 
     Previously this compared ``shutil.disk_usage(path).used`` -- a volume-wide
     figure -- against the limit. A Docker named volume reports the host filesystem,
@@ -356,9 +356,6 @@ def disk_over_limit(path: str = "/data") -> bool:
     Measuring the agent's own footprint is what Section 10 means by max_disk_gb,
     and it is correct regardless of how /data is mounted.
     """
-    flag = os.environ.get("TEST_DISK_FULL", "").lower()
-    if flag in ("1", "true", "yes"):
-        return True
     if not os.path.isdir(path):
         return False
     limit_bytes = OPERATIONAL_CONSTRAINTS["max_disk_gb"] * (1024**3)

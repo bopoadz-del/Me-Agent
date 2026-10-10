@@ -34,8 +34,6 @@ def _boot_agent_api(env_extra: dict[str, str], tmp_path: Path) -> tuple[str, str
         "SKIP_AIRGAP_VERIFY": "true",
         "AGENT_API_PORT": str(port),
         "PORT": str(port),
-        # Do not inherit disk-full seam from a prior test or shell.
-        "TEST_DISK_FULL": "",
         **env_extra,
     }
     proc = subprocess.Popen(
@@ -59,7 +57,13 @@ def _boot_agent_api(env_extra: dict[str, str], tmp_path: Path) -> tuple[str, str
 
 
 def test_disk_limit_rejects_missions(tmp_path):
-    url, token, proc = _boot_agent_api({"TEST_DISK_FULL": "1"}, tmp_path)
+    """The real measurement, no test switch (ruling 5 removed the A6 bypass and
+    the TEST_DISK_FULL seam): a sparse file whose apparent size passes
+    max_disk_gb lands in DATA_DIR after boot, and the next mission is refused."""
+    url, token, proc = _boot_agent_api({}, tmp_path)
+    limit = int(__import__("common.logging", fromlist=["OPERATIONAL_CONSTRAINTS"]).OPERATIONAL_CONSTRAINTS["max_disk_gb"])
+    with open(tmp_path / "filler.bin", "wb") as fh:
+        fh.truncate((limit + 1) * 1024**3)  # sparse: counts, occupies ~nothing
     try:
         response = httpx.post(
             f"{url}/mission",
@@ -68,6 +72,26 @@ def test_disk_limit_rejects_missions(tmp_path):
             timeout=10.0,
         )
         assert response.status_code == 429
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+
+def test_mission_with_evidence_outside_intake_is_refused(tmp_path):
+    """Ruling 1 at the API: a path outside the whitelist and the intake dirs is
+    refused at intake, before anything is queued."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("nope", encoding="utf-8")
+    url, token, proc = _boot_agent_api({"EVIDENCE_INTAKE_DIRS": str(tmp_path / "intake")}, tmp_path / "data")
+    try:
+        response = httpx.post(
+            f"{url}/mission",
+            json={"natural_language": "x", "attached_evidence": [{"type": "txt", "path": str(outside / "secret.txt")}]},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=10.0,
+        )
+        assert response.status_code == 400
     finally:
         proc.terminate()
         proc.wait(timeout=5)

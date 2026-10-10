@@ -24,7 +24,9 @@ from agent.memory import LocalStore, Retriever, SyncEngine
 from agent.orchestrator.engine import HeadlessOrchestrator, disk_over_limit
 from agent.swarm.registry import BlockRegistry
 from agent.swarm.spawner import SubAgentSpawner
+from agent.swarm.tools import intake_evidence
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
+from agent.model_server import ModelServerGate
 from common.models.llm_client import MockLLMClient, OllamaClient, configured_model
 from common.models.schemas import BlockDef, MemoryDelta, MissionProfile, SessionGrant
 
@@ -54,6 +56,13 @@ def _build_llm():
         return MockLLMClient()
     return OllamaClient(model=configured_model())
 
+
+
+def _model_gate(llm: Any) -> Optional[ModelServerGate]:
+    """Share the real Ollama server (wait while it is busy); a mock needs none."""
+    if isinstance(llm, OllamaClient):
+        return ModelServerGate(llm.base_url, llm.model)
+    return None
 
 class MissionQueue:
     """In-process mission queue with configurable max depth."""
@@ -172,7 +181,7 @@ def _build_runtime(store: LocalStore, grant: Optional[SessionGrant] = None) -> d
     spawner = SubAgentSpawner(registry, llm_client=llm)
     retriever = Retriever(store)
     orchestrator = HeadlessOrchestrator(registry, retriever, spawner, store)
-    comms = CommsLink(orchestrator)
+    comms = CommsLink(orchestrator, model_gate=_model_gate(llm))
     sync_engine: Optional[SyncEngine] = None
     if grant is not None:
         sync_engine = SyncEngine(
@@ -241,6 +250,13 @@ def _create_api(runtime: dict[str, Any]) -> FastAPI:
             max_cost_usd=payload.max_cost_usd,
             priority=payload.priority,
         )
+        try:
+            # Ruling 1: evidence is copied into the whitelist; never read in place.
+            profile.attached_evidence = intake_evidence(
+                profile.attached_evidence, profile.mission_id
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         runtime["store"].last_profile = profile
         if not comms.enqueue(profile):
             raise HTTPException(status_code=429, detail="queue saturated")
@@ -254,6 +270,13 @@ def _create_api(runtime: dict[str, Any]) -> FastAPI:
             (mission_id,),
         ).fetchone()
         if row is None:
+            comms = runtime["comms"]
+            if comms.is_queued(mission_id):
+                queued: dict[str, Any] = {"mission_id": mission_id, "status": "queued"}
+                reason = comms.waiting_reason(mission_id)
+                if reason:
+                    queued["waiting"] = reason
+                return queued
             raise HTTPException(status_code=404, detail="not found")
         body: dict[str, Any] = {
             "mission_id": mission_id,

@@ -24,8 +24,7 @@ from agent.orchestrator.engine import disk_over_limit
 
 @pytest.fixture(autouse=True)
 def _no_test_seams(monkeypatch):
-    """Neither seam may be active: these tests are about the real measurement."""
-    monkeypatch.delenv("TEST_DISK_FULL", raising=False)
+    """No seam: these tests are about the real measurement."""
     monkeypatch.setenv("TEST_MODE", "false")
 
 
@@ -69,11 +68,11 @@ def test_nested_files_count_towards_the_footprint(tmp_path, monkeypatch):
     assert disk_over_limit(str(tmp_path)) is True
 
 
-def test_explicit_disk_full_seam_still_wins(tmp_path, monkeypatch):
-    """TEST_DISK_FULL remains the declared way to force refusal."""
+def test_the_disk_full_bypass_is_gone(tmp_path, monkeypatch):
+    """Ruling 5: the A6 bypass flag is removed; only the measurement decides."""
     monkeypatch.setenv("TEST_DISK_FULL", "1")
 
-    assert disk_over_limit(str(tmp_path)) is True
+    assert disk_over_limit(str(tmp_path)) is False
 
 
 def test_missing_data_dir_is_not_over_limit(tmp_path):

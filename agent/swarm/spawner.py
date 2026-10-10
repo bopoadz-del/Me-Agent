@@ -91,10 +91,7 @@ def _child_worker(
             if path and os.path.isfile(path):
                 from agent.swarm.tools import file_reader
 
-                try:
-                    text = file_reader(path)
-                except PermissionError:
-                    text = Path(path).read_text(encoding="utf-8")
+                text = file_reader(path)
                 documents.append((Path(path).name, text))
         chunks = chunk_evidence(documents)
         for tool_name in step.tool_set or block.tools:
