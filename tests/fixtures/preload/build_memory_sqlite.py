@@ -1,4 +1,4 @@
-"""Build tests/fixtures/preload/memory.sqlite for airgap docker mounts.
+"""Build the airgap preload memory.sqlite at run time (it is never committed).
 
 Schema mirrors Section 6.2 memory_deltas columns. Invoked by the harness
 airgap_preload fixture and can be run standalone:

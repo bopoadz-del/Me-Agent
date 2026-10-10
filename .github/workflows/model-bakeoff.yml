@@ -11,15 +11,28 @@ on:
     branches: ["pr/**"]
 
 jobs:
-  bakeoff:
+  candidates:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[bakeoff]')
+    runs-on: ubuntu-latest
+    outputs:
+      models: ${{ steps.list.outputs.models }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        # The candidates live in config/model-candidates.txt, not in this file.
+        run: |
+          models=$(grep -v '^\s*#' config/model-candidates.txt | grep -v '^\s*$' | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin]))')
+          echo "models=$models" >> "$GITHUB_OUTPUT"
+
+  bakeoff:
+    needs: candidates
     name: ${{ matrix.model }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        model: ["llama3.2:3b", "qwen2.5:3b", "phi3.5", "qwen2.5:7b"]
+        model: ${{ fromJSON(needs.candidates.outputs.models) }}
     steps:
       - uses: actions/checkout@v4
 

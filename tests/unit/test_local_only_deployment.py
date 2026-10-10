@@ -86,8 +86,10 @@ def test_the_model_name_lives_only_in_its_config_file():
     assert model
     hits = [
         str(p.relative_to(ROOT))
-        for p in _tracked("*.py", "*.yml", "*.yaml", "*.sh", "Makefile", "*Dockerfile*", "*.json")
-        if p != MODEL_CONFIG and model in p.read_text(encoding="utf-8", errors="ignore")
+        for p in _tracked("*.py", "*.yml", "*.yaml", "*.sh", "Makefile", "*Dockerfile*", "*.json", "*.txt")
+        # The bake-off's candidate list names models it may try, not the one in use.
+        if p not in (MODEL_CONFIG, ROOT / "config" / "model-candidates.txt")
+        and model in p.read_text(encoding="utf-8", errors="ignore")
     ]
     assert hits == []
 

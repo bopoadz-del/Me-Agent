@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -17,7 +18,17 @@ from common.logging import get_logger
 from common.models.schemas import PlanStep
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PRELOAD = REPO_ROOT / "tests" / "fixtures" / "preload"
+PRELOAD_STATIC = REPO_ROOT / "tests" / "fixtures" / "preload"
+
+
+def _preload(tmp_path: Path) -> Path:
+    """A preload dir built at run time: memory.sqlite is never committed."""
+    from tests.fixtures.preload.build_memory_sqlite import build_memory_sqlite
+
+    dest = tmp_path / "preload"
+    build_memory_sqlite(dest / "memory.sqlite")
+    shutil.copy(PRELOAD_STATIC / "blocks.json", dest / "blocks.json")
+    return dest
 
 
 def _boot_agent_api(env_extra: dict[str, str], tmp_path: Path) -> tuple[str, str, subprocess.Popen]:
@@ -30,7 +41,7 @@ def _boot_agent_api(env_extra: dict[str, str], tmp_path: Path) -> tuple[str, str
         "TEST_MODE": "true",
         "LLM_CLIENT": "mock",
         "AIRGAP": "true",
-        "PRELOAD_DIR": str(PRELOAD),
+        "PRELOAD_DIR": str(_preload(tmp_path)),
         "SKIP_AIRGAP_VERIFY": "true",
         "AGENT_API_PORT": str(port),
         "PORT": str(port),

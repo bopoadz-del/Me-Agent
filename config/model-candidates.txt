@@ -1,0 +1,8 @@
+# Candidate models for the bake-off (.github/workflows/model-bakeoff.yml).
+# Not the model in use -- that is config/model.env. The bake-off picks the
+# strongest candidate that passes every evidence mission inside the step
+# timeout on the CI runner; the winner is then written to config/model.env.
+llama3.2:3b
+qwen2.5:3b
+phi3.5
+qwen2.5:7b

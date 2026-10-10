@@ -51,3 +51,13 @@ def test_agent_module_imports():
 
     mod = _import_component("agent.bootstrapper", "agent")
     assert hasattr(mod, "main")
+
+
+def test_no_prebuilt_sqlite_is_committed():
+    """Step 11: the preload DB is built by the tests at run time."""
+    import subprocess
+
+    tracked = subprocess.run(
+        ["git", "ls-files", "*.sqlite", "*.db"], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert tracked == [], tracked
