@@ -120,13 +120,48 @@ def test_a_computed_value_is_held_by_its_formula_over_held_operands():
     assert _excerpts(citations) == ["Dwell hours: 24.", "Base rate: 10 USD/hr."]
 
 
-def test_a_computed_value_the_formula_does_not_give_is_refused():
-    _r, _c, unheld = parse_reply(
+def test_a_computed_value_the_formula_does_not_give_is_recomputed():
+    """Every operand has one held value, so the kit's formula sets the field."""
+    result, citations, unheld = parse_reply(
         {"result": {"berth_fee_usd": 250.0, "currency": "USD"}}, TARIFF, FEE, formulas=FORMULAS
     )
-    assert unheld == ["berth_fee_usd"]
+    assert result["berth_fee_usd"] == 240 and unheld == []
+    assert _excerpts(citations) == ["Dwell hours: 24.", "Base rate: 10 USD/hr."]
 
 
 def test_a_computed_value_without_a_declared_formula_is_not_held():
     _r, _c, unheld = parse_reply({"result": {"berth_fee_usd": 240.0}}, TARIFF, FEE)
     assert unheld == ["berth_fee_usd"]
+
+
+# -- a formula field is computed from verified operands, not taken from the model --
+
+from agent.swarm.grounding import apply_formulas  # noqa: E402
+
+FEE_FORMULA = {"berth_fee_usd": "dwell_hours * base_rate_usd_per_hour"}
+TABLE = "| container_type | base_rate_usd_per_hour | currency |\n| reefer | 18.5 | USD |\n| dry | 10 | USD |\n"
+
+
+def test_bad_model_arithmetic_is_replaced_by_the_kit_formula():
+    chunks = chunk_evidence([("schedule.md", TABLE), ("stay.txt", "Dwell hours: 8.\n")])
+    upstream = {"lookup": {"row": {"base_rate_usd_per_hour": 18.5, "container_type": "reefer"}}}
+    result, citations, unheld = parse_reply(
+        {"berth_fee_usd": 146, "currency": "USD"}, chunks, {"type": "object"}, FEE_FORMULA, upstream
+    )
+    assert result["berth_fee_usd"] == 148
+    assert unheld == []
+    assert {c["excerpt"] for c in citations} >= {"| reefer | 18.5 | USD |", "Dwell hours: 8."}
+
+
+def test_an_ambiguous_operand_leaves_the_model_value_to_be_grounded():
+    chunks = chunk_evidence([("schedule.md", TABLE), ("stay.txt", "Dwell hours: 8.\n")])
+    # No upstream row: two base rates are labelled in the evidence, so nothing is computed.
+    assert apply_formulas({"berth_fee_usd": 146}, chunks, FEE_FORMULA, {}) == {"berth_fee_usd": 146}
+    _, _, unheld = parse_reply({"berth_fee_usd": 146}, chunks, {"type": "object"}, FEE_FORMULA, {})
+    assert unheld == ["berth_fee_usd"]
+
+
+def test_a_field_the_model_did_not_return_is_not_invented():
+    chunks = chunk_evidence([("stay.txt", "Dwell hours: 8.\n")])
+    upstream = {"row": {"base_rate_usd_per_hour": 10}}
+    assert apply_formulas({"currency": "USD"}, chunks, FEE_FORMULA, upstream) == {"currency": "USD"}
