@@ -38,6 +38,9 @@ def main() -> int:
             "BOOTSTRAP_AGENT_SECRET must be set and at least 32 characters",
         )
         return 1
+    if secret == os.environ.get("HIVE_JWT_KEY", "").strip():
+        log_event(log, "ERROR", "BOOTSTRAP_AGENT_SECRET and HIVE_JWT_KEY must be different keys")
+        return 1
     conn = open_db(str(data_dir / "hive.db"))
     now = datetime.now(timezone.utc).isoformat()
     existing = conn.execute(

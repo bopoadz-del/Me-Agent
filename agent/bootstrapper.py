@@ -76,13 +76,25 @@ def _require(name: str) -> str:
     return str(val).strip()
 
 
+MIN_SECRET_LENGTH = 32
+
+
+def _require_secret(name: str) -> str:
+    """A secret is required, at least MIN_SECRET_LENGTH characters."""
+    val = _require(name)
+    if len(val) < MIN_SECRET_LENGTH:
+        _fail(f"{name} must be at least {MIN_SECRET_LENGTH} characters")
+    return val
+
+
 def _validate_env() -> None:
     _require("AGENT_ID")
-    _require("AGENT_API_TOKEN")
+    api_token = _require_secret("AGENT_API_TOKEN")
     airgap = os.environ.get("AIRGAP", "false").lower() == "true"
     if not airgap:
         _require("HIVE_URL")
-        _require("AGENT_SECRET")
+        if _require_secret("AGENT_SECRET") == api_token:
+            _fail("AGENT_SECRET and AGENT_API_TOKEN must be different keys")
     test_mode = os.environ.get("TEST_MODE", "").lower() == "true"
     if os.environ.get("LLM_CLIENT", "").lower() == "mock" and not test_mode:
         _fail("LLM_CLIENT=mock requires TEST_MODE=true")
