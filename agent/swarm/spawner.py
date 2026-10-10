@@ -292,6 +292,20 @@ class SubAgentSpawner:
                 execution_time_ms=elapsed,
             )
         status = self._validate_output(block, output)
+        grounded_block = bool(block.evidence_standard) and bool(evidence_paths)
+        if status == "failed" and grounded_block:
+            # The child already retried with the evidence. A retry here would
+            # see no evidence, and its answer could never be grounded.
+            return StepOutput(
+                step_id=step.step_id,
+                block_id=step.block_id,
+                output={
+                    "reason": "output does not match the block's schema after retry",
+                    "unverified_answer": output,
+                },
+                validation_status="failed",
+                execution_time_ms=elapsed,
+            )
         if status == "failed":
             retry_prompt = (
                 block.system_prompt_template
@@ -310,7 +324,7 @@ class SubAgentSpawner:
         grounded = payload.get("citations")
         unheld = [str(f) for f in (payload.get("unheld") or [])]
         if isinstance(grounded, list) and status == "passed":
-            if block.evidence_standard and evidence_paths and (unheld or not grounded):
+            if grounded_block and (unheld or not grounded):
                 status = "failed"
                 detail = (
                     "held by no evidence line: " + ", ".join(unheld)
