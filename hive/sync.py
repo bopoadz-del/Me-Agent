@@ -119,38 +119,39 @@ def insert_delta(
 ) -> dict[str, Any]:
     did = delta_id or str(uuid.uuid4())
     ts = datetime.now(timezone.utc).isoformat()
-    conn.execute(
-        """
-        INSERT INTO memory_deltas
-            (delta_id, key, value, origin, vector_clock, operation, timestamp)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            did,
-            key,
-            json.dumps(value) if value is not None else None,
-            origin,
-            json.dumps(vector_clock),
-            operation,
-            ts,
-        ),
-    )
-    if embedding is not None:
-        dim = embedding_dim()
-        if len(embedding) != dim:
-            raise ValueError(
-                f"embedding dimension mismatch: got {len(embedding)}, expected {dim}"
-            )
-        # sqlite-vec: insert into virtual table; join by rowid of memory_deltas
-        row = conn.execute(
-            "SELECT rowid FROM memory_deltas WHERE delta_id = ?", (did,)
-        ).fetchone()
-        if row is not None:
+    if embedding is not None and len(embedding) != embedding_dim():
+        # Checked before any write: a wrong-sized embedding stores nothing.
+        raise ValueError(
+            f"embedding dimension mismatch: got {len(embedding)}, expected {embedding_dim()}"
+        )
+    try:
+        cursor = conn.execute(
+            """
+            INSERT INTO memory_deltas
+                (delta_id, key, value, origin, vector_clock, operation, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                did,
+                key,
+                json.dumps(value) if value is not None else None,
+                origin,
+                json.dumps(vector_clock),
+                operation,
+                ts,
+            ),
+        )
+        if embedding is not None:
+            # sqlite-vec: the vector row shares the delta's rowid.
             conn.execute(
                 "INSERT INTO memories_vec(rowid, embedding) VALUES (?, ?)",
-                (int(row["rowid"]), json.dumps(embedding)),
+                (int(cursor.lastrowid), json.dumps(embedding)),
             )
-    conn.commit()
+        conn.commit()
+    except Exception:
+        # The delta and its vector land together or not at all.
+        conn.rollback()
+        raise
     return {
         "delta_id": did,
         "key": key,

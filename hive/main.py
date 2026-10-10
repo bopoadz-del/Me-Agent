@@ -89,9 +89,10 @@ def create_app(
         return {"status": "ok", "version": app.state.version}
 
     @app.get("/auth/challenge")
-    async def auth_challenge(agent_id: str):
+    async def auth_challenge(agent_id: str, request: Request):
         db: sqlite3.Connection = app.state.db
-        if not app.state.rate_limiter.allow(agent_id):
+        client = request.client.host if request.client else "unknown"
+        if not app.state.rate_limiter.allow(f"agent:{agent_id}", f"client:{client}"):
             raise HTTPException(status_code=429, detail="rate limit exceeded")
         challenge = hive_auth.issue_challenge(db, agent_id)
         return challenge.model_dump(mode="json")
