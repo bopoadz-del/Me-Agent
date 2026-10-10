@@ -9,6 +9,10 @@ from typing import Any, Callable, Optional
 import httpx
 
 
+#: Every generate call samples with this seed at temperature 0, so one prompt
+#: gets one answer.
+GENERATION_SEED = 42
+
 class LLMClient(ABC):
     @abstractmethod
     def generate(self, prompt: str, system: str, format: str = "json") -> dict:
@@ -44,6 +48,10 @@ class OllamaClient(LLMClient):
             "system": system,
             "stream": False,
             "format": format,
+            # Grounded extraction is deterministic: Ollama's default sampling
+            # (temperature 0.8, random seed) made the same commit pass the
+            # live E2E on one run and fail it on the next.
+            "options": {"temperature": 0, "seed": GENERATION_SEED},
         }
         headers = {"Content-Type": "application/json"}
         if self.api_key:

@@ -66,10 +66,14 @@ jobs:
 
       - name: Generate stack credentials
         run: |
+          # Per-run throwaway values, still masked: GITHUB_ENV values are not
+          # secrets and every later step's env dump printed them in clear.
+          jwt=$(openssl rand -hex 32); token=$(openssl rand -hex 32); secret=$(openssl rand -hex 32)
+          echo "::add-mask::$jwt"; echo "::add-mask::$token"; echo "::add-mask::$secret"
           {
-            echo "HIVE_JWT_KEY=$(openssl rand -hex 32)"
-            echo "AGENT_API_TOKEN=$(openssl rand -hex 32)"
-            echo "AGENT_SECRET=$(openssl rand -hex 32)"
+            echo "HIVE_JWT_KEY=$jwt"
+            echo "AGENT_API_TOKEN=$token"
+            echo "AGENT_SECRET=$secret"
             echo "AGENT_ID=agent-e2e"
           } >> "$GITHUB_ENV"
 
