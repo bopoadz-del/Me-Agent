@@ -131,6 +131,9 @@ class BlockDef(BaseModel):
     evidence_standard: Optional[str] = None
     dependencies: list[str] = Field(default_factory=list)
     version_clock: int = 1                # Hive increments on every change
+    # Output field -> arithmetic over input names, from the kit's declared
+    # formula. Grounding verifies a computed value by recomputing it.
+    formulas: dict[str, str] = Field(default_factory=dict)
 
 # ── Ops & reporting ────────────────────────────────────────────────────────────
 

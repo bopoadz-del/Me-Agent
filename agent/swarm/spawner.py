@@ -116,6 +116,7 @@ def _child_worker(
         feedback = ""
         result: dict[str, Any] = {}
         citations: list[dict[str, str]] = []
+        unheld: list[str] = []
         for _attempt in range(2):
             prompt = build_prompt(
                 step.prompt_scope, chunks, context, block.output_json_schema, feedback
@@ -124,17 +125,34 @@ def _child_worker(
             if not isinstance(raw, dict):
                 feedback = "the reply was not a JSON object"
                 continue
-            result, citations = parse_reply(raw, chunks, block.output_json_schema)
+            result, citations, unheld = parse_reply(
+                raw, chunks, block.output_json_schema, block.formulas
+            )
             try:
                 jsonschema.validate(instance=result, schema=block.output_json_schema)
             except jsonschema.ValidationError as exc:
                 feedback = f"result does not match the output schema: {exc.message}"
                 continue
+            if needs_citation and unheld:
+                # Every value must be held by a line it cites; name the ones
+                # that are not so the retry can correct them.
+                feedback = (
+                    "these values are held by no evidence line -- cite the line that "
+                    "holds each one, or correct it: " + ", ".join(unheld)
+                )
+                continue
             if needs_citation and not citations:
                 feedback = "cite the numbers of the evidence lines you used"
                 continue
             break
-        result_queue.put({"ok": True, "output": result, "citations": citations})
+        result_queue.put(
+            {
+                "ok": True,
+                "output": result,
+                "citations": citations,
+                "unheld": unheld if needs_citation else [],
+            }
+        )
     except AirGapError as exc:
         result_queue.put({"ok": False, "output": {"reason": str(exc).lower()}})
     except Exception as exc:  # noqa: BLE001 — child boundary
@@ -297,12 +315,17 @@ class SubAgentSpawner:
                 except Exception:  # noqa: BLE001
                     status = "failed"
         grounded = payload.get("citations")
+        unheld = [str(f) for f in (payload.get("unheld") or [])]
         if isinstance(grounded, list) and status == "passed":
-            if block.evidence_standard and evidence_paths and not grounded:
+            if block.evidence_standard and evidence_paths and (unheld or not grounded):
                 status = "failed"
+                detail = (
+                    "held by no evidence line: " + ", ".join(unheld)
+                    if unheld
+                    else "no evidence line was cited"
+                )
                 output = {
-                    "reason": f"evidence required: {block.evidence_standard.strip()} "
-                    "(no evidence line was cited)"
+                    "reason": f"evidence required: {block.evidence_standard.strip()} ({detail})"
                 }
             elif grounded and "citations" not in output:
                 output = {**output, "citations": grounded}

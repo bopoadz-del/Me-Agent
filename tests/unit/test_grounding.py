@@ -20,16 +20,17 @@ def test_chunks_are_verbatim_substrings():
 
 def test_cited_numbers_become_exact_excerpts_and_bad_numbers_drop():
     chunks = chunk_evidence([("doc.txt", DOC)])
-    result, citations = parse_reply(
-        {"result": {"total": 21}, "cite": [1, "2", 9, -1, True]}, chunks, SCHEMA
+    result, citations, unheld = parse_reply(
+        {"result": {"total": 7}, "cite": [1, "2", 9, -1, True]}, chunks, SCHEMA
     )
-    assert result == {"total": 21}
+    assert result == {"total": 7}
     assert [c["excerpt"] for c in citations] == ["Beta: 7.", "Gamma rate: 2 units/h."]
+    assert unheld == ["total"]  # 7 sits beside "Beta", not beside its own label
 
 
 def test_model_worded_excerpt_never_reaches_a_citation():
     chunks = chunk_evidence([("doc.txt", DOC)])
-    _, citations = parse_reply(
+    _, citations, _unheld = parse_reply(
         {"total": 21, "citations": [{"excerpt": "Beta: 7"}, {"excerpt": "Delta: 99"}]},
         chunks,
         SCHEMA,
@@ -43,7 +44,7 @@ def test_schema_with_citations_gets_grounded_citations_only():
         "type": "object",
         "properties": {"citations": {"type": "array"}, "ok": {"type": "boolean"}},
     }
-    result, _ = parse_reply(
+    result, _, _unheld = parse_reply(
         {"result": {"ok": True, "citations": [{"excerpt": "invented"}]}, "cite": [0]},
         chunks,
         schema,
