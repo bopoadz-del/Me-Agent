@@ -11,8 +11,7 @@ domain-kits/generated/*
 tests/generated/*
 !tests/generated/.gitkeep
 
-# Harness preload exception (spec Section 12)
-!tests/fixtures/preload/memory.sqlite
+# tests/fixtures/preload/memory.sqlite is built at run time (build_memory_sqlite.py)
 
 *.egg-info/
 tmp_*/

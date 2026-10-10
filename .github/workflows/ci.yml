@@ -49,6 +49,63 @@ jobs:
           make compile-domain
           python -m pytest tests/generated/ -v
 
+  phase-b-live-e2e:
+    name: Phase B live E2E (spec 11.4 step 7)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install httpx (checker dependency)
+        run: pip install httpx
+
+      - name: Generate stack credentials
+        run: |
+          # Per-run throwaway values, still masked: GITHUB_ENV values are not
+          # secrets and every later step's env dump printed them in clear.
+          jwt=$(openssl rand -hex 32); token=$(openssl rand -hex 32); secret=$(openssl rand -hex 32)
+          echo "::add-mask::$jwt"; echo "::add-mask::$token"; echo "::add-mask::$secret"
+          {
+            echo "HIVE_JWT_KEY=$jwt"
+            echo "AGENT_API_TOKEN=$token"
+            echo "AGENT_SECRET=$secret"
+            echo "AGENT_ID=agent-e2e"
+          } >> "$GITHUB_ENV"
+
+      - name: Bring the stack up the owner's way (make up), on the CI stack's own Ollama
+        # Same one command as the local stack; the bundled-ollama profile adds
+        # the Ollama server CI runs itself, with the model from config/model.env.
+        env:
+          COMPOSE_PROFILES: bundled-ollama
+          OLLAMA_URL: http://ollama:11434
+        run: make up
+
+      - name: Run spec 11.4 step 7 (every evidence mission + the refusal)
+        env:
+          COMPOSE_PROFILES: bundled-ollama
+        run: |
+          python scripts/live_e2e_check.py \
+            --base-url http://localhost:8000 \
+            --token "$AGENT_API_TOKEN" \
+            --timeout 900
+
+      - name: Stack logs (on failure)
+        if: failure()
+        env:
+          COMPOSE_PROFILES: bundled-ollama
+        run: docker compose logs --tail 200
+
+      - name: Tear down
+        if: always()
+        env:
+          COMPOSE_PROFILES: bundled-ollama
+        run: docker compose down -v
+
   phase-b-registered-skip:
     name: Phase B registered skip
     runs-on: ubuntu-latest

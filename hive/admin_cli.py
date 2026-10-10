@@ -1,4 +1,4 @@
-"""Hive admin CLI — agent enrollment and admin JWT minting."""
+"""Hive admin CLI — agent enrollment, block registration, and admin JWT minting."""
 from __future__ import annotations
 
 import argparse
@@ -10,6 +10,7 @@ from pathlib import Path
 
 from common.storage.db import open_db
 from hive.auth import mint_admin_token, require_jwt_key
+from hive.blocks import load_block_files, upsert_blocks
 
 
 def _db_path_from_env(explicit: str | None = None) -> str:
@@ -59,6 +60,17 @@ def agent_add(agent_id: str, db_path: str | None = None, jwt_key: str | None = N
     return enroll_agent(agent_id, db_path=db_path, jwt_key=jwt_key)
 
 
+def register_blocks(paths: list[str], db_path: str | None = None) -> list[str]:
+    """Register BlockDef JSON files (or directories of them); return changed ids."""
+    blocks = load_block_files(paths)
+    conn = open_db(_db_path_from_env(db_path))
+    try:
+        changed = upsert_blocks(conn, blocks)
+    finally:
+        conn.close()
+    return [block.block_id for block in changed]
+
+
 def mint_admin(jwt_key: str | None = None) -> str:
     key = require_jwt_key(jwt_key or os.environ.get("HIVE_JWT_KEY"))
     return mint_admin_token(key)
@@ -74,6 +86,12 @@ def main(argv: list[str] | None = None) -> int:
     add_p.add_argument("agent_id")
     add_p.add_argument("--db", dest="db_path", default=None)
 
+    blocks_p = sub.add_parser("blocks", help="block registration")
+    blocks_sub = blocks_p.add_subparsers(dest="blocks_cmd", required=True)
+    reg_p = blocks_sub.add_parser("register", help="register BlockDef JSON files or directories")
+    reg_p.add_argument("paths", nargs="+")
+    reg_p.add_argument("--db", dest="db_path", default=None)
+
     admin_p = sub.add_parser("token", help="mint an admin JWT")
     admin_p.add_argument("--jwt-key", dest="jwt_key", default=None)
 
@@ -81,6 +99,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "agent" and args.agent_cmd == "add":
         secret = enroll_agent(args.agent_id, db_path=args.db_path)
         sys.stdout.write(secret + "\n")
+        return 0
+    if args.command == "blocks" and args.blocks_cmd == "register":
+        changed = register_blocks(args.paths, db_path=args.db_path)
+        sys.stdout.write(f"registered {len(changed)} changed block(s)\n")
         return 0
     if args.command == "token":
         token = mint_admin(args.jwt_key)

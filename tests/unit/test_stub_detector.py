@@ -51,14 +51,7 @@ def test_stub_detector_expr_call_counts_as_meaningful(detector, tmp_path):
     src = "def f(db):\n    db.begin()\n    db.commit()\n"
     p = tmp_path / "legit_two_calls.py"
     p.write_text(src, encoding="utf-8")
-    # Temporarily enable pending allowlist path so triviality check runs
-    pending = sorted(detector.TRIVIALITY_ALLOWLIST_PENDING)[0]
-    old = set(detector.TRIVIALITY_ALLOWLIST)
-    detector.TRIVIALITY_ALLOWLIST = {pending}
-    try:
-        findings = detector.scan(str(p), pending)
-    finally:
-        detector.TRIVIALITY_ALLOWLIST = old
+    findings = detector.scan(str(p), sorted(detector.TRIVIALITY_ALLOWLIST)[0])
     assert findings == [], findings
     assert detector.is_trivial(
         __import__("ast").parse(src).body[0].body
@@ -113,3 +106,49 @@ def test_missing_known_incomplete_fails(detector, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     rc = detector.main([])
     assert rc == 1
+
+
+# -- ruling 2: the triviality rule is enforced; route handlers are exempt by structure
+
+
+def _scan_critical(detector, tmp_path, src):
+    p = tmp_path / "critical.py"
+    p.write_text(src, encoding="utf-8")
+    return detector.scan(str(p), sorted(detector.TRIVIALITY_ALLOWLIST)[0])
+
+
+def test_triviality_rule_is_enforced_on_the_critical_paths(detector):
+    assert {"agent/bootstrapper.py", "hive/main.py", "agent/swarm/spawner.py"} <= detector.TRIVIALITY_ALLOWLIST
+    assert not hasattr(detector, "TRIVIALITY_ALLOWLIST_PENDING")
+
+
+def test_a_one_line_helper_on_a_critical_path_is_flagged(detector, tmp_path):
+    findings = _scan_critical(detector, tmp_path, "def helper(x):\n    return x + 1\n")
+    assert any("helper" in f and "[trivial]" in f for f in findings), findings
+
+
+def test_route_handlers_are_exempt_by_structure_whatever_their_name(detector, tmp_path):
+    src = (
+        "@app.get('/health')\nasync def anything():\n    return {'status': 'ok'}\n\n"
+        "@router.post('/x/{id}')\ndef other(id):\n    return id\n\n"
+        "@app.websocket('/ws')\nasync def ws(sock):\n    await sock.accept()\n"
+    )
+    assert _scan_critical(detector, tmp_path, src) == []
+
+
+def test_other_decorators_do_not_exempt(detector, tmp_path):
+    src = (
+        "@app.on_event('shutdown')\nasync def down():\n    app.close()\n\n"
+        "@property\ndef value(self):\n    return self._v\n\n"
+        "@cache.get('key')\ndef cached():\n    return 1\n"  # not a path: not a route
+    )
+    findings = _scan_critical(detector, tmp_path, src)
+    assert {f.split()[1] for f in findings} == {"down", "value", "cached"}, findings
+
+
+def test_statements_nested_in_compound_statements_count(detector, tmp_path):
+    src = (
+        "def loop(q):\n    while q:\n        item = q.pop()\n        handle(item)\n\n"
+        "def guarded(lock, q):\n    with lock:\n        return len(q)\n"
+    )
+    assert _scan_critical(detector, tmp_path, src) == []

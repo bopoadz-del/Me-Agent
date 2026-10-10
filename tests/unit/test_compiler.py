@@ -37,3 +37,20 @@ def test_compiler_generates_valid_blocks(tmp_generated_dir):
         text=True,
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_calculation_block_carries_its_formula_as_data(tmp_generated_dir):
+    """The kit's formula travels on the block (BlockDef.formulas) so grounding
+    can verify a computed value by recomputing it from cited operands -- for
+    any kit, from the sheet, never from code."""
+    from domain_kits.compiler.engine import compile_sheet
+
+    compile_sheet("domain-kits/sheets/port_ops.yaml", out_dir=tmp_generated_dir)
+    import yaml
+
+    sheet = yaml.safe_load(open("domain-kits/sheets/port_ops.yaml", encoding="utf-8"))
+    for calc in sheet.get("calculations") or []:
+        lhs, rhs = (part.strip() for part in calc["formula"].split("=", 1))
+        path = os.path.join(tmp_generated_dir, f"{sheet['domain']}_{calc['name']}.json")
+        block = json.load(open(path, encoding="utf-8"))
+        assert block["formulas"] == {lhs: rhs}

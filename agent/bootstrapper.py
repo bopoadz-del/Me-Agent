@@ -24,8 +24,10 @@ from agent.memory import LocalStore, Retriever, SyncEngine
 from agent.orchestrator.engine import HeadlessOrchestrator, disk_over_limit
 from agent.swarm.registry import BlockRegistry
 from agent.swarm.spawner import SubAgentSpawner
+from agent.swarm.tools import intake_evidence
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
-from common.models.llm_client import MockLLMClient, OllamaClient
+from agent.model_server import ModelServerGate
+from common.models.llm_client import MockLLMClient, OllamaClient, configured_model
 from common.models.schemas import BlockDef, MemoryDelta, MissionProfile, SessionGrant
 
 _logger = get_logger("agent.bootstrapper")
@@ -49,30 +51,18 @@ def _mission_queue_max_depth() -> int:
 
 
 def _build_llm():
-    """Prefer MockLLM under TEST_MODE; OLLAMA_MODEL overrides host model name."""
+    """MockLLM when LLM_CLIENT=mock; otherwise the configured local model."""
     if os.environ.get("LLM_CLIENT", "").lower() == "mock":
         return MockLLMClient()
-    model = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b-instruct")
-    return OllamaClient(model=model)
+    return OllamaClient(model=configured_model())
 
 
-class MissionQueue:
-    """In-process mission queue with configurable max depth."""
 
-    def __init__(self, max_depth: Optional[int] = None) -> None:
-        depth = max_depth if max_depth is not None else _mission_queue_max_depth()
-        self._max_depth = max(0, int(depth))
-        self._items: deque[Any] = deque()
-
-    def enqueue(self, item: Any) -> bool:
-        if len(self._items) >= self._max_depth:
-            return False
-        self._items.append(item)
-        return True
-
-    def depth(self) -> int:
-        return len(self._items)
-
+def _model_gate(llm: Any) -> Optional[ModelServerGate]:
+    """Share the real Ollama server (wait while it is busy); a mock needs none."""
+    if isinstance(llm, OllamaClient):
+        return ModelServerGate(llm.base_url, llm.model)
+    return None
 
 def _fail(message: str) -> None:
     sys.stderr.write(message + "\n")
@@ -100,24 +90,15 @@ def _validate_env() -> None:
         _fail("INPROCESS_BROKER requires TEST_MODE=true")
 
 
-def _constant_time_eq(a: str, b: str) -> bool:
-    return secrets.compare_digest(a.encode(), b.encode())
-
-
-def _data_dir() -> str:
-    return os.environ.get("DATA_DIR", "/data")
-
-
-def _db_path() -> str:
-    return str(Path(_data_dir()) / "agent.db")
-
-
-def _preload_dir() -> Path:
-    return Path(os.environ.get("PRELOAD_DIR", str(Path(_data_dir()) / "preload")))
+def _data_paths() -> tuple[str, str, Path]:
+    """(data dir, agent db, preload dir), read from the environment at call time."""
+    data_dir = os.environ.get("DATA_DIR", "/data")
+    preload = Path(os.environ.get("PRELOAD_DIR", str(Path(data_dir) / "preload")))
+    return data_dir, str(Path(data_dir) / "agent.db"), preload
 
 
 def _load_preload(store: LocalStore) -> None:
-    preload = _preload_dir()
+    preload = _data_paths()[2]
     mem_file = preload / "memory.sqlite"
     blocks_file = preload / "blocks.json"
     if mem_file.is_file():
@@ -173,7 +154,7 @@ def _build_runtime(store: LocalStore, grant: Optional[SessionGrant] = None) -> d
     spawner = SubAgentSpawner(registry, llm_client=llm)
     retriever = Retriever(store)
     orchestrator = HeadlessOrchestrator(registry, retriever, spawner, store)
-    comms = CommsLink(orchestrator)
+    comms = CommsLink(orchestrator, model_gate=_model_gate(llm))
     sync_engine: Optional[SyncEngine] = None
     if grant is not None:
         sync_engine = SyncEngine(
@@ -216,7 +197,7 @@ def _create_api(runtime: dict[str, Any]) -> FastAPI:
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="unauthorized")
         token = authorization.split(" ", 1)[1].strip()
-        if not _constant_time_eq(token, api_token):
+        if not secrets.compare_digest(token.encode(), api_token.encode()):
             raise HTTPException(status_code=401, detail="unauthorized")
 
     @app.get("/health")
@@ -226,7 +207,7 @@ def _create_api(runtime: dict[str, Any]) -> FastAPI:
     @app.post("/mission", dependencies=[Depends(_auth)])
     async def post_mission(payload: MissionCreateBody) -> dict[str, Any]:
         # Re-read constraints at request time (subprocess env / seams).
-        if disk_over_limit(_data_dir()):
+        if disk_over_limit(_data_paths()[0]):
             raise HTTPException(status_code=429, detail="disk limit exceeded")
         comms: CommsLink = runtime["comms"]
         max_depth = _mission_queue_max_depth()
@@ -242,6 +223,13 @@ def _create_api(runtime: dict[str, Any]) -> FastAPI:
             max_cost_usd=payload.max_cost_usd,
             priority=payload.priority,
         )
+        try:
+            # Ruling 1: evidence is copied into the whitelist; never read in place.
+            profile.attached_evidence = intake_evidence(
+                profile.attached_evidence, profile.mission_id
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         runtime["store"].last_profile = profile
         if not comms.enqueue(profile):
             raise HTTPException(status_code=429, detail="queue saturated")
@@ -249,17 +237,31 @@ def _create_api(runtime: dict[str, Any]) -> FastAPI:
 
     @app.get("/mission/{mission_id}", dependencies=[Depends(_auth)])
     async def get_mission(mission_id: str) -> dict[str, Any]:
-        row = runtime["store"].conn.execute(
+        store = runtime["store"]
+        row = store.conn.execute(
             "SELECT status, checkpoint FROM missions WHERE mission_id = ?",
             (mission_id,),
         ).fetchone()
         if row is None:
+            comms = runtime["comms"]
+            if comms.is_queued(mission_id):
+                queued: dict[str, Any] = {"mission_id": mission_id, "status": "queued"}
+                reason = comms.waiting_reason(mission_id)
+                if reason:
+                    queued["waiting"] = reason
+                return queued
             raise HTTPException(status_code=404, detail="not found")
-        return {
+        body: dict[str, Any] = {
             "mission_id": mission_id,
             "status": row["status"],
             "checkpoint": json.loads(row["checkpoint"] or "{}"),
         }
+        # Terminal ExecutionResult once the worker has finished: this is what carries
+        # citations and confidence (spec Section 11.4 step 7). Absent while running.
+        result = store.get_mission_result(mission_id)
+        if result is not None:
+            body["result"] = result
+        return body
 
     return app
 
@@ -275,12 +277,12 @@ def _resume_running_missions(runtime: dict[str, Any], online: bool) -> None:
 
 def boot(*, serve: bool = True) -> dict[str, Any]:
     _validate_env()
-    data_dir = _data_dir()
+    data_dir, db_path, _preload = _data_paths()
     os.makedirs(data_dir, exist_ok=True)
     if disk_over_limit(data_dir):
         _logger.warning("disk usage over limit — read-only inspection mode")
     airgap = os.environ.get("AIRGAP", "false").lower() == "true"
-    store = LocalStore(_db_path())
+    store = LocalStore(db_path)
     grant: Optional[SessionGrant] = None
     hive_connected = False
     if airgap:
@@ -319,8 +321,7 @@ def boot(*, serve: bool = True) -> dict[str, Any]:
     return result
 
 
-def main(serve: bool = True) -> dict[str, Any]:
-    return boot(serve=serve)
+main = boot  # the module entry point: boot(serve=True)
 
 
 if __name__ == "__main__":

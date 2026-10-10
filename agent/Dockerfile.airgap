@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY common /app/common
 COPY agent /app/agent
 COPY VERSION /app/VERSION
+COPY config/model.env /app/config/model.env
 
 RUN mkdir -p /app/config \
     && echo "airgap: true" > /app/config/agent.yaml
@@ -22,7 +23,6 @@ RUN useradd --create-home --uid 1000 agent \
 ENV DATA_DIR=/data
 ENV AIRGAP=true
 ENV OLLAMA_URL=http://127.0.0.1:11434
-ENV OLLAMA_MODEL=qwen2.5:3b-instruct
 
 USER agent
 

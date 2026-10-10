@@ -4,10 +4,10 @@ build:
 	docker compose build
 
 up:
-	docker compose up -d --wait
+	sh scripts/local_up.sh
 
 down:
-	docker compose down
+	sh scripts/local_down.sh
 
 detect:
 	python3 scripts/stub_detector.py
@@ -29,6 +29,7 @@ compile-domain:
 
 # Phase B — REGISTERED in KNOWN_INCOMPLETE.md. Do not run on Windows host CI.
 verify-airgap:
+	python3 tests/fixtures/preload/build_memory_sqlite.py
 	docker build -f agent/Dockerfile.airgap -t self_agent_airgap .
 	docker run --rm --network none -e AIRGAP=true \
 		-v $(PWD)/tests/fixtures/preload:/data/preload \

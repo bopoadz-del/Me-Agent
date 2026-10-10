@@ -18,10 +18,6 @@ def clock_dominates(a: dict[str, int], b: dict[str, int]) -> bool:
     return ge_all and gt_any
 
 
-def clocks_concurrent(a: dict[str, int], b: dict[str, int]) -> bool:
-    return (not clock_dominates(a, b)) and (not clock_dominates(b, a))
-
-
 def merge_clocks(*clocks: dict[str, int]) -> dict[str, int]:
     merged: dict[str, int] = {}
     for clock in clocks:
@@ -40,10 +36,6 @@ def _parse_json(raw: Optional[str]) -> Any:
     if raw is None:
         return None
     return json.loads(raw)
-
-
-def _iso_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def hive_vector_clock(conn: sqlite3.Connection) -> dict[str, int]:
@@ -126,7 +118,7 @@ def insert_delta(
     delta_id: Optional[str] = None,
 ) -> dict[str, Any]:
     did = delta_id or str(uuid.uuid4())
-    ts = _iso_now()
+    ts = datetime.now(timezone.utc).isoformat()
     conn.execute(
         """
         INSERT INTO memory_deltas
@@ -337,10 +329,13 @@ def handle_agent_delta(
             ),
         ]
 
-    if clocks_concurrent(agent_clock, hive_clock) or clock_dominates(hive_clock, agent_clock):
+    concurrent = not clock_dominates(agent_clock, hive_clock) and not clock_dominates(
+        hive_clock, agent_clock
+    )
+    if concurrent or clock_dominates(hive_clock, agent_clock):
         # Hive wins on concurrent; also ignore dominated agent writes with conflict archive
         # only when concurrent (losing agent value preserved)
-        if clocks_concurrent(agent_clock, hive_clock):
+        if concurrent:
             conflict = archive_conflict(
                 conn,
                 key=key,

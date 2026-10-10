@@ -13,16 +13,19 @@ from pathlib import Path
 
 SKIP_DIRS = {".git", "__pycache__", "tests", ".venv", "generated", "scripts"}
 # Critical-path files that ALSO face the <2-statement triviality rule.
-# Empty during ship-gate: stock tree has legitimate one-liner helpers on these
-# paths; enforcing triviality would require runtime edits (forbidden here).
-# Stub-body / banned-call checks still apply tree-wide. Re-enable after helper
-# audit — see KNOWN_INCOMPLETE.md.
-TRIVIALITY_ALLOWLIST: set[str] = set()
-TRIVIALITY_ALLOWLIST_PENDING = {
+TRIVIALITY_ALLOWLIST = {
     "agent/orchestrator/engine.py", "agent/swarm/spawner.py",
     "agent/memory.py", "agent/comms.py", "agent/bootstrapper.py",
     "hive/main.py", "hive/sync.py", "hive/auth.py",
     "domain-kits/compiler/engine.py",
+}
+# Owner ruling 2: route handlers are exempt from the triviality rule as a class,
+# recognised by structure -- a decorator call <router>.<verb>("/path", ...).
+# A one-line endpoint (health, a 501 for a V2 path) is the API's shape, not a
+# hollow body. No file or function name is exempt.
+ROUTE_DECORATORS = {
+    "get", "post", "put", "patch", "delete", "head", "options", "trace",
+    "route", "api_route", "websocket",
 }
 BANNED_CALLS = {"eval", "exec", "print"}
 BANNED_RAISES = {"NotImplementedError", "Exception", "RuntimeError"}
@@ -67,11 +70,30 @@ def is_stub_body(body):
     return None
 
 
+def _meaningful(node):
+    return not (_is_docstring(node)
+                or isinstance(node, (ast.Pass, ast.Import, ast.ImportFrom)))
+
+
 def is_trivial(body):
-    meaningful = [n for n in body
-                  if not _is_docstring(n) and not isinstance(n, ast.Pass)
-                  and not isinstance(n, (ast.Import, ast.ImportFrom))]
-    return len(meaningful) < 2      # ast.Expr(Call) survives this filter: it counts
+    """Fewer than two meaningful statements, counting the statements nested in
+    compound ones: a loop or a try with a real body is not a one-liner."""
+    count = sum(1 for top in body if _meaningful(top)
+                for n in ast.walk(top)
+                if isinstance(n, ast.stmt) and _meaningful(n))
+    return count < 2      # ast.Expr(Call) survives this filter: it counts
+
+
+def is_route_handler(node):
+    """Decorated as an HTTP/websocket route: @<obj>.<verb>("/path", ...)."""
+    for deco in node.decorator_list:
+        if (isinstance(deco, ast.Call) and isinstance(deco.func, ast.Attribute)
+                and deco.func.attr in ROUTE_DECORATORS and deco.args
+                and isinstance(deco.args[0], ast.Constant)
+                and isinstance(deco.args[0].value, str)
+                and deco.args[0].value.startswith("/")):
+            return True
+    return False
 
 
 def load_known_incomplete(path: Path | None = None) -> tuple[set[str], list[str]]:
@@ -115,7 +137,8 @@ def scan(path, rel, allow: set[str] | None = None):
             reason = is_stub_body(node.body)
             if reason:
                 findings.append(f"{rel}:{node.lineno} {node.name} [{reason}]")
-            elif rel_norm in TRIVIALITY_ALLOWLIST and is_trivial(node.body):
+            elif (rel_norm in TRIVIALITY_ALLOWLIST and is_trivial(node.body)
+                  and not is_route_handler(node)):
                 findings.append(f"{rel}:{node.lineno} {node.name} [trivial]")
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
                 and node.func.id in BANNED_CALLS:

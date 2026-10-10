@@ -1,12 +1,14 @@
 """Local memory store, retriever, and sync engine."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sqlite3
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -18,10 +20,6 @@ from common.storage.db import connect, migrate
 _logger = get_logger("agent.memory")
 
 
-def _agent_db_path(data_dir: str) -> str:
-    return str(Path(data_dir) / "agent.db")
-
-
 def _ensure_agent_tables(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
@@ -30,7 +28,8 @@ def _ensure_agent_tables(conn: sqlite3.Connection) -> None:
             status TEXT NOT NULL,
             checkpoint TEXT NOT NULL DEFAULT '{}',
             resumed_from TEXT,
-            profile_json TEXT
+            profile_json TEXT,
+            result_json TEXT
         );
         CREATE TABLE IF NOT EXISTS agent_meta (
             key TEXT PRIMARY KEY,
@@ -38,6 +37,10 @@ def _ensure_agent_tables(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    # Agent DBs created before result persistence existed lack result_json.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(missions)")}
+    if "result_json" not in columns:
+        conn.execute("ALTER TABLE missions ADD COLUMN result_json TEXT")
     conn.commit()
 
 
@@ -103,6 +106,36 @@ class LocalStore:
             ),
         )
         self.conn.commit()
+
+    def save_mission_result(self, result: Any) -> None:
+        """Persist the terminal ExecutionResult so the agent API can report it.
+
+        The worker previously published the result to the Hive and discarded it, which
+        left `GET /mission/{id}` unable to expose citations or confidence -- the two
+        things spec Section 11.4 step 7 asserts.
+        """
+        payload = result.model_dump(mode="json")
+        self.conn.execute(
+            """
+            INSERT INTO missions(mission_id, status, checkpoint, resumed_from, profile_json, result_json)
+            VALUES (?, ?, '{}', NULL, '{}', ?)
+            ON CONFLICT(mission_id) DO UPDATE SET
+                status = excluded.status,
+                result_json = excluded.result_json
+            """,
+            (payload["mission_id"], payload["status"], json.dumps(payload)),
+        )
+        self.conn.commit()
+
+    def get_mission_result(self, mission_id: str) -> Optional[dict[str, Any]]:
+        """Return the stored ExecutionResult dump, or None if the mission has not finished."""
+        row = self.conn.execute(
+            "SELECT result_json FROM missions WHERE mission_id = ?",
+            (mission_id,),
+        ).fetchone()
+        if row is None or not row["result_json"]:
+            return None
+        return json.loads(row["result_json"])
 
     def update_mission_status(self, mission_id: str, status: str) -> None:
         self.conn.execute(
@@ -188,9 +221,9 @@ class LocalStore:
         return out
 
 
+@dataclass
 class Retriever:
-    def __init__(self, store: Optional[LocalStore] = None) -> None:
-        self.store = store
+    store: Optional[LocalStore] = None
 
     def search_blocks(self, query: str) -> list[BlockDef]:
         if self.store is None:
@@ -223,7 +256,7 @@ class SyncEngine:
             self.hive_url = str(hive_url_or_factory).rstrip("/")
             self.session_token = str(session_token_or_url or "")
         self.vector_clock: dict[str, int] = {agent_id: 0}
-        self._solo_mode = False
+        self.solo_mode = False
         self._last_success = time.time()
         self._last_warning = 0.0
         self._stop = threading.Event()
@@ -234,7 +267,7 @@ class SyncEngine:
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
-        self._thread = threading.Thread(target=self._run_loop, name="sync-engine", daemon=True)
+        self._thread = threading.Thread(target=asyncio.run, args=(self._async_loop(),), name="sync-engine", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -244,23 +277,15 @@ class SyncEngine:
 
     def mark_success(self) -> None:
         self._last_success = time.time()
-        self._solo_mode = False
+        self.solo_mode = False
 
     def mark_failure(self) -> None:
         threshold = OPERATIONAL_CONSTRAINTS["solo_mode_threshold_days"] * 86400
         if time.time() - self._last_success > threshold:
-            self._solo_mode = True
+            self.solo_mode = True
             if time.time() - self._last_warning > 86400:
                 _logger.warning("solo mode active — hive unreachable")
                 self._last_warning = time.time()
-
-    def note_sync_failure(self) -> None:
-        """Alias used by constraint acceptance tests (Section 10)."""
-        self.mark_failure()
-
-    @property
-    def solo_mode(self) -> bool:
-        return self._solo_mode
 
     def send_outbound(self, message: dict[str, Any]) -> None:
         with self._out_lock:
@@ -271,11 +296,6 @@ class SyncEngine:
             items = list(self._outbound)
             self._outbound.clear()
         return items
-
-    def _run_loop(self) -> None:
-        import asyncio
-
-        asyncio.run(self._async_loop())
 
     async def _async_loop(self) -> None:
         import websockets
@@ -291,7 +311,7 @@ class SyncEngine:
                         await self._session(ws)
             except Exception:
                 self.mark_failure()
-                await _async_sleep(2.0)
+                await asyncio.sleep(2.0)
 
     async def _session(self, ws: Any) -> None:
         await ws.send(json.dumps({"auth": self.session_token}))
@@ -322,7 +342,7 @@ class SyncEngine:
                 self._handle_message(msg)
                 if msg.get("msg_type") == "ack":
                     break
-            await _async_sleep(0.2)
+            await asyncio.sleep(0.2)
 
     def _handle_message(self, msg: dict[str, Any]) -> None:
         msg_type = msg.get("msg_type")
@@ -364,8 +384,3 @@ class SyncEngine:
                         for block in blocks:
                             orch.registry.register(block)
 
-
-async def _async_sleep(seconds: float) -> None:
-    import asyncio
-
-    await asyncio.sleep(seconds)

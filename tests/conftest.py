@@ -528,7 +528,7 @@ def evidence_file(tmp_path):
     evidence_dir = tmp_path / "evidence"
     evidence_dir.mkdir(exist_ok=True)
     shutil.copy(path, evidence_dir / "evidence.txt")
-    return str(path)
+    return str(evidence_dir / "evidence.txt")  # the whitelisted copy (ruling 1)
 
 
 def _adder_block():
@@ -701,10 +701,7 @@ def _build_orchestrator(registry, llm_client, tmp_path: Path):
         pass
 
     spawner = SubAgentSpawner(registry)
-    if hasattr(spawner, "llm_client"):
-        spawner.llm_client = llm_client
-    elif hasattr(spawner, "set_llm"):
-        spawner.set_llm(llm_client)
+    spawner.llm_client = llm_client
 
     try:
         return HeadlessOrchestrator(registry, retriever, spawner, store)
@@ -903,6 +900,8 @@ def full_stack(hive, enrolled_agent, keys, tmp_path_factory):
         "AGENT_API_TOKEN": keys["api"],
         "HIVE_URL": hive.url,
         "DATA_DIR": str(data_dir),
+        # The tests' own temp tree is the intake dir; files are copied in (ruling 1).
+        "EVIDENCE_INTAKE_DIRS": str(tmp_path_factory.getbasetemp()),
         "TEST_MODE": "true",
         "LLM_CLIENT": "mock",
         "AIRGAP": "false",
@@ -981,7 +980,7 @@ def _register_block_on_hive(hive: HiveHandle, block: Any) -> None:
 
 
 @pytest.fixture()
-def agent_api(keys, tmp_path_factory):
+def agent_api(keys, tmp_path_factory, airgap_preload):
     """Live agent mission API on a dynamic port (Section 5.4 acceptance).
 
     Boots real agent bootstrapper/API. Fails BLOCKED if agent sibling missing.
@@ -999,16 +998,11 @@ def agent_api(keys, tmp_path_factory):
         "TEST_MODE": "true",
         "LLM_CLIENT": "mock",
         "AIRGAP": "true",
-        "PRELOAD_DIR": str(PRELOAD_STATIC),
+        "PRELOAD_DIR": airgap_preload,  # built at run time, never committed
         "SKIP_AIRGAP_VERIFY": "true",
         "AGENT_API_PORT": str(port),
         "PORT": str(port),
     }
-    # Ensure preload sqlite exists for airgap branch
-    from tests.fixtures.preload.build_memory_sqlite import build_memory_sqlite
-
-    if not (PRELOAD_STATIC / "memory.sqlite").is_file():
-        build_memory_sqlite(PRELOAD_STATIC / "memory.sqlite")
 
     proc = subprocess.Popen(
         [sys.executable, "-m", "agent.bootstrapper"],

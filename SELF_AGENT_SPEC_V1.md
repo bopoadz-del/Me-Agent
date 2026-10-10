@@ -20,7 +20,7 @@
 | **A2** | Section 11.1: add `"scripts"` to `SKIP_DIRS` (stub detector must not flag its own `print`). Compensation: `/tests/unit/test_mutation_gate.py` meta-test — hollow module + hollow test pair must make the mutation gate exit 1 naming the survivor. |
 | **A3** | Rule 3: third declared test seam — `BlockRegistry.register_runner` (harness child-target swap). Spawner/registry refuse registered runners unless `TEST_MODE=true`. Runner injection swaps **only** the child process target callable; spawn context, scrubbed env, timeout escalation, and output validation remain the production path. |
 | **A4** | Airgap verifier unconditional: remove all `TEST_MODE` relaxations from `agent/security/airgap.py`; remove `-e TEST_MODE=true` from `make verify-airgap` and `ENV TEST_MODE=true` from `Dockerfile.airgap`. Verifier verifies one way always. |
-| **A5** | `pysqlite3` fallback gated behind Render’s `RENDER` env var only. Local/`TEST_MODE` verification uses stock `sqlite3` + `sqlite-vec` exclusively. |
+| **A5** | Withdrawn (owner ruling 6, local only): no `pysqlite3` fallback; stock `sqlite3` + `sqlite-vec` everywhere. |
 
 ---
 
@@ -772,8 +772,10 @@ Isolation contract — all six are mandatory:
    output={"reason": "timeout"})`. No signal-based (SIGALRM) timeouts anywhere —
    they do not work off the main thread.
 4. **Path whitelist.** `file_reader` resolves `os.path.realpath` and requires the
-   result to be inside `DATA_DIR/evidence` or `/tmp/evidence`; otherwise
-   `PermissionError`. No `chroot` — it requires root and contradicts the non-root
+   result to be inside `DATA_DIR/evidence`; otherwise `PermissionError`. Evidence
+   attached from an intake directory (`EVIDENCE_INTAKE_DIRS`, default
+   `/tmp/evidence`) is copied into `DATA_DIR/evidence/<mission_id>/` when the
+   mission is accepted; any other path is refused with 400 (owner ruling 1). No `chroot` — it requires root and contradicts the non-root
    container (Section 9.3).
 5. **Output validation.** Parse child output as JSON; `jsonschema.validate` against
    `BlockDef.output_json_schema`. On failure: retry once with the schema appended to
@@ -1076,6 +1078,12 @@ Triviality check — **calls count as meaningful** (an `ast.Expr` wrapping an
 `ast.Call` is real work; only docstring `Expr`s are excluded), and the check applies
 **only** to the components this spec names, via an explicit allowlist — otherwise it
 cries wolf on legitimate one-liners and gets disabled.
+
+> Owner ruling 2: route handlers (a function decorated `@<router>.<verb>("/path", ...)`)
+> are exempt from the triviality check as a class, by structure; no per-file or
+> per-name exemption. Statements nested inside compound statements count toward
+> the two. `scripts/stub_detector.py` is the authority where it differs from the
+> listing below.
 
 ```python
 #!/usr/bin/env python3

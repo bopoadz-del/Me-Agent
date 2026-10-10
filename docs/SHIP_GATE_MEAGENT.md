@@ -8,11 +8,11 @@ Date: 2026-08-05
 
 Phase A host gates + CI. Phase B (`make verify-airgap`, live Ollama E2E §11.4 step 7) is **REGISTERED ONLY** in `KNOWN_INCOMPLETE.md` — never executed in this ship-gate.
 
-## FINDINGS C — `scripts/render_enroll_hive.py`
+## FINDINGS C — `scripts/enroll_bootstrap_agent.py`
 
 **Decision: keep + fix prints → structured logger.**
 
-- Still operational: `scripts/hive_docker_entrypoint.sh` runs `python scripts/render_enroll_hive.py` before uvicorn; `render.yaml` `dockerCommand` points at that entrypoint.
+- Still operational: `scripts/hive_docker_entrypoint.sh` runs `python scripts/enroll_bootstrap_agent.py` before uvicorn.
 - Not imported by `hive/`, `agent/`, or `common/` runtime modules (grep: only entrypoint / docs).
 - Replaced `print` with `common.logging.get_logger` / `log_event`, plus stderr `StreamHandler` for Docker boot visibility.
 - `make detect` stays green (scripts dir skipped per A2 `SKIP_DIRS`; enroll script itself has no banned `print`).
@@ -44,7 +44,7 @@ green_exit=0
 | Phase B verify-airgap | deferred pending Linux+Docker | `make verify-airgap` |
 | Phase B live E2E §11.4 step 7 | deferred pending Linux+Docker+Ollama | curl mission flow from spec |
 | Windows spawn caveat | WEAK on Windows | re-run on Linux in Phase B |
-| Critical-path triviality allowlist | deferred (helpers trip `<2` rule; stub-body still enforced) | restore `TRIVIALITY_ALLOWLIST` after helper audit |
+| Critical-path triviality allowlist | enforced (ruling 2: route handlers exempt by structure; helpers folded) | — |
 
 ## FINDINGS E — `tests/e2e/`
 
@@ -102,7 +102,7 @@ Green job list (post-merge main): `Phase A gates` (detect, test-unit, test-integ
 
 ## Runtime touch confirmation
 
-**Zero** changes under `hive/`, `agent/`, or `common/` runtime logic. Only FINDINGS C (`scripts/render_enroll_hive.py`) plus gate/CI/docs/e2e tooling.
+**Zero** changes under `hive/`, `agent/`, or `common/` runtime logic. Only FINDINGS C (`scripts/enroll_bootstrap_agent.py`) plus gate/CI/docs/e2e tooling.
 
 ## Files changed (grouped)
 
@@ -111,12 +111,12 @@ Green job list (post-merge main): `Phase A gates` (detect, test-unit, test-integ
 | ci | `.github/workflows/ci.yml` |
 | gate | `scripts/stub_detector.py`, `tests/unit/test_stub_detector.py`, `Makefile`, `KNOWN_INCOMPLETE.md` |
 | e2e | `tests/e2e/*` |
-| findings-C | `scripts/render_enroll_hive.py` |
+| findings-C | `scripts/enroll_bootstrap_agent.py` |
 | docs | `docs/SHIP_GATE_MEAGENT.md` (this file) |
 
 ## BLOCKED / notes
 
 1. HTTPS `gh` OAuth lacked `workflow` scope for pushing `.github/workflows/ci.yml`; push succeeded via **SSH**. No remaining push blocker.
 2. Spec file `SELF_AGENT_SPEC_V1.md` still lives on open PR #1 — not on main at ship time; no conflict with Phase B registration.
-3. Triviality `<2` rule temporarily empty allowlist — registered in KNOWN_INCOMPLETE (not hollow reachable code). Stub-body / banned-call / planted-hollow completeness still enforced.
+3. Triviality `<2` rule: enforced since owner ruling 2 (route handlers exempt by structure).
 4. Phase B never executed (REGISTERED ONLY).

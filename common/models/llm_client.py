@@ -3,35 +3,75 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Optional
 
 import httpx
 
 
+#: Every generate call samples with this seed at temperature 0, so one prompt
+#: gets one answer.
+GENERATION_SEED = 42
+
+#: config/model.env -- the one place the model is named (repo root, or /app
+#: inside an image that copies config/).
+MODEL_CONFIG = Path(__file__).resolve().parents[2] / "config" / "model.env"
+
+
+def configured_model(config_path: Optional[Path] = None) -> str:
+    """The model to call: OLLAMA_MODEL (compose sets it from config/model.env),
+    else config/model.env itself. No default: an unset model fails closed."""
+    import os
+
+    name = os.environ.get("OLLAMA_MODEL", "").strip()
+    if name:
+        return name
+    path = config_path or MODEL_CONFIG
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("OLLAMA_MODEL="):
+                name = line.split("=", 1)[1].strip()
+                if name:
+                    return name
+    except OSError:
+        pass
+    raise RuntimeError("OLLAMA_MODEL is not configured (set it in config/model.env)")
+
+
 class LLMClient(ABC):
     @abstractmethod
-    def generate(self, prompt: str, system: str, format: str = "json") -> dict:
+    def generate(self, prompt: str, system: str, format: Any = "json") -> dict:
         ...
 
 
 class OllamaClient(LLMClient):
-    def __init__(self, base_url: Optional[str] = None, model: str = "llama3.2:3b") -> None:
+    """Native Ollama `/api/generate` client for the local Ollama server.
+
+    Local only (owner ruling 4): no hosted model, no API key, no Authorization
+    header. OLLAMA_URL defaults to the local server."""
+
+    def __init__(self, base_url: Optional[str] = None, model: Optional[str] = None) -> None:
         import os
 
         self.base_url = (base_url or os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")).rstrip("/")
-        self.model = model
+        self.model = model or configured_model()
 
-    def generate(self, prompt: str, system: str, format: str = "json") -> dict:
+    def generate(self, prompt: str, system: str, format: Any = "json") -> dict:
         payload = {
             "model": self.model,
             "prompt": prompt,
             "system": system,
             "stream": False,
             "format": format,
+            # Grounded extraction is deterministic: Ollama's default sampling
+            # (temperature 0.8, random seed) made the same commit pass the
+            # live E2E on one run and fail it on the next.
+            "options": {"temperature": 0, "seed": GENERATION_SEED},
         }
+        headers = {"Content-Type": "application/json"}
         with httpx.Client(timeout=120.0) as client:
-            response = client.post(f"{self.base_url}/api/generate", json=payload)
+            response = client.post(f"{self.base_url}/api/generate", json=payload, headers=headers)
             response.raise_for_status()
             body = response.json()
         raw = body.get("response", "{}")
@@ -61,7 +101,7 @@ class MockLLMClient(LLMClient):
     def set_runner(self, runner: Callable[..., dict]) -> None:
         self._runner = runner
 
-    def generate(self, prompt: str, system: str, format: str = "json") -> dict:
+    def generate(self, prompt: str, system: str, format: Any = "json") -> dict:
         if self._runner is not None:
             return self._runner(prompt, system, format)
         if self._handler is not None:

@@ -21,6 +21,9 @@ SESSION_TTL_SECONDS = 24 * 60 * 60
 CHALLENGE_RATE_LIMIT = 10
 CHALLENGE_RATE_WINDOW = 60.0
 
+#: The one signing algorithm: tokens are issued with it and decoded only with it.
+JWT_ALGORITHM = "HS256"
+
 
 class ChallengeRateLimiter:
     """Sliding-window limiter: 10 challenges per minute per agent_id."""
@@ -58,10 +61,6 @@ def issue_challenge(conn: sqlite3.Connection, agent_id: str) -> AuthChallenge:
     )
     conn.commit()
     return AuthChallenge(agent_id=agent_id, nonce=nonce, expires_at=expires_at)
-
-
-def _expected_proof(secret: str, nonce: str) -> str:
-    return hmac.new(secret.encode(), nonce.encode(), hashlib.sha256).hexdigest()
 
 
 def _load_memory_dump(conn: sqlite3.Connection) -> list[MemoryDelta]:
@@ -108,7 +107,7 @@ def mint_session_token(agent_id: str, jwt_key: str, *, role: Optional[str] = Non
     }
     if role is not None:
         payload["role"] = role
-    return jwt.encode(payload, jwt_key, algorithm="HS256")
+    return jwt.encode(payload, jwt_key, algorithm=JWT_ALGORITHM)
 
 
 def mint_admin_token(jwt_key: str, ttl_seconds: int = 3600) -> str:
@@ -117,12 +116,8 @@ def mint_admin_token(jwt_key: str, ttl_seconds: int = 3600) -> str:
     return jwt.encode(
         {"sub": "admin", "role": "admin", "iat": now, "exp": now + ttl_seconds},
         key,
-        algorithm="HS256",
+        algorithm=JWT_ALGORITHM,
     )
-
-
-def decode_token(token: str, jwt_key: str) -> dict[str, Any]:
-    return jwt.decode(token, jwt_key, algorithms=["HS256"])
 
 
 def verify_and_grant(
@@ -158,7 +153,7 @@ def verify_and_grant(
     if agent is None:
         return None, 401, AUTH_FAIL_DETAIL
 
-    expected = _expected_proof(agent["secret"], proof.nonce)
+    expected = hmac.new(agent["secret"].encode(), proof.nonce.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, proof.proof):
         return None, 401, AUTH_FAIL_DETAIL
 

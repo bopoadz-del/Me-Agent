@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -16,6 +17,7 @@ from pydantic import BaseModel
 from common.models.schemas import AuthProof, BlockDef, HiveMessage
 from common.storage.db import open_db
 from hive import auth as hive_auth
+from hive import blocks as hive_blocks
 from hive import sync as hive_sync
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -68,15 +70,12 @@ def create_app(
     app.state.version = version
     app.state.test_broker = None
 
-    def get_conn() -> sqlite3.Connection:
-        return app.state.db
-
     def bearer_claims(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL)
         token = authorization.split(" ", 1)[1].strip()
         try:
-            return hive_auth.decode_token(token, app.state.jwt_key)
+            return jwt.decode(token, app.state.jwt_key, algorithms=[hive_auth.JWT_ALGORITHM])
         except Exception as exc:
             raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL) from exc
 
@@ -90,15 +89,16 @@ def create_app(
         return {"status": "ok", "version": app.state.version}
 
     @app.get("/auth/challenge")
-    async def auth_challenge(agent_id: str, db: sqlite3.Connection = Depends(get_conn)):
+    async def auth_challenge(agent_id: str):
+        db: sqlite3.Connection = app.state.db
         if not app.state.rate_limiter.allow(agent_id):
             raise HTTPException(status_code=429, detail="rate limit exceeded")
         challenge = hive_auth.issue_challenge(db, agent_id)
         return challenge.model_dump(mode="json")
 
     @app.post("/auth/prove")
-    async def auth_prove(body: AuthProof, db: sqlite3.Connection = Depends(get_conn)):
-        grant, status, detail = hive_auth.verify_and_grant(db, body, app.state.jwt_key)
+    async def auth_prove(body: AuthProof):
+        grant, status, detail = hive_auth.verify_and_grant(app.state.db, body, app.state.jwt_key)
         if grant is None:
             return JSONResponse(status_code=status, content={"detail": detail})
         return grant.model_dump(mode="json")
@@ -107,9 +107,9 @@ def create_app(
     async def post_message(
         body: MessageBody,
         claims: dict[str, Any] = Depends(bearer_claims),
-        db: sqlite3.Connection = Depends(get_conn),
     ):
         _ = claims
+        db: sqlite3.Connection = app.state.db
         msg_id = str(uuid.uuid4())
         db.execute(
             "INSERT INTO messages(id, target_agent_id, payload, delivered) VALUES (?, ?, ?, 0)",
@@ -122,60 +122,33 @@ def create_app(
     async def admin_blocks(
         blocks: list[BlockDef],
         claims: dict[str, Any] = Depends(bearer_claims),
-        db: sqlite3.Connection = Depends(get_conn),
     ):
         if claims.get("role") != "admin":
             raise HTTPException(status_code=403, detail="admin role required")
-        changed = False
-        for block in blocks:
-            existing = db.execute(
-                "SELECT def_json, version_clock FROM block_registry WHERE block_id = ?",
-                (block.block_id,),
-            ).fetchone()
-            if existing is None:
-                payload = block.model_dump(mode="json")
-                db.execute(
-                    "INSERT INTO block_registry(block_id, def_json, version_clock) VALUES (?, ?, ?)",
-                    (block.block_id, json.dumps(payload), block.version_clock),
-                )
-                changed = True
-                continue
-            prev = json.loads(existing["def_json"])
-            new_payload = block.model_dump(mode="json")
-            if prev != new_payload:
-                new_clock = int(existing["version_clock"]) + 1
-                new_payload["version_clock"] = new_clock
-                db.execute(
-                    "UPDATE block_registry SET def_json = ?, version_clock = ? WHERE block_id = ?",
-                    (json.dumps(new_payload), new_clock, block.block_id),
-                )
-                changed = True
-        db.commit()
+        db: sqlite3.Connection = app.state.db
+        changed = hive_blocks.upsert_blocks(db, blocks)
         if changed:
             msg = {
                 "msg_type": "block_update",
                 "session_id": "admin",
-                "payload": {"blocks": [b.model_dump(mode="json") for b in blocks]},
+                "payload": {"blocks": [b.model_dump(mode="json") for b in changed]},
                 "vector_clock": hive_sync.hive_vector_clock(db),
             }
             await _publish(msg)
-        return {"status": "ok", "changed": changed}
-
-    async def _v2_not_implemented() -> JSONResponse:
-        return JSONResponse(status_code=501, content={"detail": "V2"})
+        return {"status": "ok", "changed": bool(changed)}
 
     @app.post("/lend")
     async def lend() -> JSONResponse:
-        return await _v2_not_implemented()
+        return JSONResponse(status_code=501, content={"detail": "V2"})
 
     @app.post("/lend/redeem")
     async def lend_redeem() -> JSONResponse:
-        return await _v2_not_implemented()
+        return JSONResponse(status_code=501, content={"detail": "V2"})
 
     @app.post("/billing/{path:path}")
     async def billing_any(path: str) -> JSONResponse:
         _ = path
-        return await _v2_not_implemented()
+        return JSONResponse(status_code=501, content={"detail": "V2"})
 
     @app.websocket("/sync")
     async def sync_ws(websocket: WebSocket) -> None:
@@ -195,7 +168,7 @@ def create_app(
             if not token:
                 await websocket.close(code=4401)
                 return
-            claims = hive_auth.decode_token(token, app.state.jwt_key)
+            claims = jwt.decode(token, app.state.jwt_key, algorithms=[hive_auth.JWT_ALGORITHM])
             agent_id = str(claims["sub"])
         except Exception:
             await websocket.close(code=4401)
@@ -258,12 +231,8 @@ def create_app(
     return app
 
 
-def _default_app() -> FastAPI:
-    return create_app()
-
-
 try:
-    app = _default_app()
+    app = create_app()
 except Exception:
     # Allow import without env during tooling; create_app used by harness.
     app = FastAPI(title="self-agent-hive-unconfigured")

@@ -149,7 +149,16 @@ def _block_from_calculation(domain: str, calc: dict[str, Any]) -> Any:
         evidence_standard=calc.get("evidence_standard"),
         dependencies=depends,
         version_clock=1,
+        formulas=_formulas(formula),
     )
+
+
+def _formulas(formula: str) -> dict[str, str]:
+    """``lhs = rhs`` -> {lhs: rhs}; a formula with no ``=`` declares nothing."""
+    if "=" not in formula:
+        return {}
+    lhs, rhs = (part.strip() for part in formula.split("=", 1))
+    return {lhs: rhs} if lhs and rhs else {}
 
 
 def _block_from_decision_rule(domain: str, rule: dict[str, Any]) -> Any:
