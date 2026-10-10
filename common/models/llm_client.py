@@ -41,7 +41,7 @@ def configured_model(config_path: Optional[Path] = None) -> str:
 
 class LLMClient(ABC):
     @abstractmethod
-    def generate(self, prompt: str, system: str, format: str = "json") -> dict:
+    def generate(self, prompt: str, system: str, format: Any = "json") -> dict:
         ...
 
 
@@ -57,7 +57,7 @@ class OllamaClient(LLMClient):
         self.base_url = (base_url or os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")).rstrip("/")
         self.model = model or configured_model()
 
-    def generate(self, prompt: str, system: str, format: str = "json") -> dict:
+    def generate(self, prompt: str, system: str, format: Any = "json") -> dict:
         payload = {
             "model": self.model,
             "prompt": prompt,
@@ -101,7 +101,7 @@ class MockLLMClient(LLMClient):
     def set_runner(self, runner: Callable[..., dict]) -> None:
         self._runner = runner
 
-    def generate(self, prompt: str, system: str, format: str = "json") -> dict:
+    def generate(self, prompt: str, system: str, format: Any = "json") -> dict:
         if self._runner is not None:
             return self._runner(prompt, system, format)
         if self._handler is not None:

@@ -93,6 +93,27 @@ def build_prompt(
     return "\n".join(lines)
 
 
+def reply_format(output_schema: dict[str, Any]) -> dict[str, Any]:
+    """The JSON schema the model's reply must follow, for constrained decoding:
+    {"result": <the block's output schema>, "cite": [<line numbers>]}. A block's
+    "citations" are written by grounding from the evidence, never by the model,
+    so they are left out of what it must generate."""
+    result = dict(output_schema) if isinstance(output_schema, dict) else {"type": "object"}
+    props = result.get("properties")
+    if isinstance(props, dict) and "citations" in props:
+        result["properties"] = {k: v for k, v in props.items() if k != "citations"}
+        if isinstance(result.get("required"), list):
+            result["required"] = [k for k in result["required"] if k != "citations"]
+    return {
+        "type": "object",
+        "properties": {
+            "result": result,
+            "cite": {"type": "array", "items": {"type": "integer"}},
+        },
+        "required": ["result", "cite"],
+    }
+
+
 def _cited_indices(raw: dict[str, Any], chunks: list[Chunk]) -> list[int]:
     indices: list[int] = []
 
