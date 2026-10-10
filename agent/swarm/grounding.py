@@ -72,7 +72,12 @@ def build_prompt(
 ) -> str:
     lines = [task, "", "Evidence (cite by number):"]
     if chunks:
-        lines.extend(f"[{i}] {c.text}" for i, c in enumerate(chunks))
+        # A table row is shown with its column headers so each cell is labelled;
+        # its citation excerpt is still the row exactly as the document has it.
+        lines.extend(
+            f"[{i}] " + ("; ".join(f"{h}: {v}" for h, v in c.cells) if c.cells else c.text)
+            for i, c in enumerate(chunks)
+        )
     else:
         lines.append("(none attached)")
     if upstream:

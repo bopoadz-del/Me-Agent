@@ -318,7 +318,9 @@ class SubAgentSpawner:
                     else "no evidence line was cited"
                 )
                 output = {
-                    "reason": f"evidence required: {block.evidence_standard.strip()} ({detail})"
+                    "reason": f"evidence required: {block.evidence_standard.strip()} ({detail})",
+                    # What the model answered, kept for diagnosis; never used downstream.
+                    "unverified_answer": output,
                 }
             elif grounded and "citations" not in output:
                 output = {**output, "citations": grounded}

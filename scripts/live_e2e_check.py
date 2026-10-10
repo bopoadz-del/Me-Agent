@@ -79,7 +79,8 @@ def _found(result: dict[str, Any], field: str) -> list[Any]:
             for item in node:
                 walk(item)
 
-    walk([o.get("output") for o in result.get("outputs") or []])
+    # Only passed steps count: a refused step may carry the model's unverified answer.
+    walk([o.get("output") for o in result.get("outputs") or [] if o.get("validation_status") == "passed"])
     return out
 
 
@@ -160,6 +161,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     spec = json.loads(Path(args.missions).read_text(encoding="utf-8"))
     failures: list[str] = []
     total = len(spec["missions"]) + 1
+    slowest_ms = 0
 
     for n, case in enumerate(spec["missions"], start=1):
         paths = _stage(args.service, case["id"], case["documents"])
@@ -175,6 +177,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         mission_id = _post_mission(args.base_url, args.token, body)
         result = _await_result(args.base_url, args.token, mission_id, args.timeout)
         sys.stdout.write(json.dumps(result, indent=2)[:3000] + "\n")
+        step_ms = [int(o.get("execution_time_ms") or 0) for o in result.get("outputs") or []]
+        slowest_ms = max([slowest_ms, *step_ms])
+        sys.stdout.write(f"timing {case['id']}: step ms {step_ms}\n")
         before = len(failures)
         _check_positive(result, "".join(case["documents"].values()), failures)
         _check_expected(result, case["expect"], failures, case["id"])
@@ -194,6 +199,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     sys.stdout.write(json.dumps(refusal, indent=2)[:2000] + "\n")
     _check_refusal(refusal, failures)
 
+    sys.stdout.write(f"\nslowest step: {slowest_ms} ms\n")
     if failures:
         sys.stdout.write("\nLIVE E2E FAILED (spec 11.4 step 7):\n")
         for failure in failures:

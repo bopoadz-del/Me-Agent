@@ -57,3 +57,11 @@ def test_prompt_numbers_every_chunk_and_carries_feedback():
     prompt = build_prompt("task", chunks, {"up": {"x": 1}}, SCHEMA, feedback="bad")
     assert "[0] Alpha: 3." in prompt and "[2] Gamma rate: 2 units/h." in prompt
     assert '"up"' in prompt and "rejected: bad" in prompt
+
+
+def test_a_table_row_is_shown_labelled_but_cited_verbatim():
+    chunks = chunk_evidence([("t.csv", "kind,rate_usd\ndry,10\nreefer,18.5\n")])
+    prompt = build_prompt("task", chunks, {}, SCHEMA)
+    assert "[1] kind: reefer; rate_usd: 18.5" in prompt
+    _, citations, _ = parse_reply({"result": {"total": 1}, "cite": [1]}, chunks, SCHEMA)
+    assert citations == [{"source": "t.csv", "excerpt": "reefer,18.5"}]
