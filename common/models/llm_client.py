@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Optional
 
@@ -13,6 +14,31 @@ import httpx
 #: gets one answer.
 GENERATION_SEED = 42
 
+#: config/model.env -- the one place the model is named (repo root, or /app
+#: inside an image that copies config/).
+MODEL_CONFIG = Path(__file__).resolve().parents[2] / "config" / "model.env"
+
+
+def configured_model(config_path: Optional[Path] = None) -> str:
+    """The model to call: OLLAMA_MODEL (compose sets it from config/model.env),
+    else config/model.env itself. No default: an unset model fails closed."""
+    import os
+
+    name = os.environ.get("OLLAMA_MODEL", "").strip()
+    if name:
+        return name
+    path = config_path or MODEL_CONFIG
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("OLLAMA_MODEL="):
+                name = line.split("=", 1)[1].strip()
+                if name:
+                    return name
+    except OSError:
+        pass
+    raise RuntimeError("OLLAMA_MODEL is not configured (set it in config/model.env)")
+
+
 class LLMClient(ABC):
     @abstractmethod
     def generate(self, prompt: str, system: str, format: str = "json") -> dict:
@@ -20,26 +46,16 @@ class LLMClient(ABC):
 
 
 class OllamaClient(LLMClient):
-    """Native Ollama `/api/generate` client — serves both local Ollama and Ollama Cloud.
+    """Native Ollama `/api/generate` client for the local Ollama server.
 
-    Ollama Cloud (https://ollama.com) rejects unauthenticated calls with HTTP 401, so a
-    Bearer token is required there. Local Ollama takes no auth, so the header is only
-    added when a non-blank key is configured — an empty `Authorization: Bearer` would
-    break local use.
-    """
+    Local only (owner ruling 4): no hosted model, no API key, no Authorization
+    header. OLLAMA_URL defaults to the local server."""
 
-    def __init__(
-        self,
-        base_url: Optional[str] = None,
-        model: str = "llama3.2:3b",
-        api_key: Optional[str] = None,
-    ) -> None:
+    def __init__(self, base_url: Optional[str] = None, model: Optional[str] = None) -> None:
         import os
 
         self.base_url = (base_url or os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")).rstrip("/")
-        self.model = model
-        raw_key = api_key if api_key is not None else os.environ.get("OLLAMA_API_KEY", "")
-        self.api_key = raw_key.strip() if isinstance(raw_key, str) else ""
+        self.model = model or configured_model()
 
     def generate(self, prompt: str, system: str, format: str = "json") -> dict:
         payload = {
@@ -54,8 +70,6 @@ class OllamaClient(LLMClient):
             "options": {"temperature": 0, "seed": GENERATION_SEED},
         }
         headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
         with httpx.Client(timeout=120.0) as client:
             response = client.post(f"{self.base_url}/api/generate", json=payload, headers=headers)
             response.raise_for_status()

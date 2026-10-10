@@ -1,7 +1,7 @@
 """max_disk_gb must measure the AGENT'S data, not the whole volume (spec Section 10).
 
 `disk_over_limit` used `shutil.disk_usage(path).used`, which reports the entire
-filesystem. On any ordinary host -- a CI runner, a Render instance, a laptop -- that
+filesystem. On any ordinary host -- a CI runner, a laptop -- that
 is already far past max_disk_gb (10), so the mission API answered 429 to every
 request. The live E2E hit exactly this: HTTP 429 on the first mission against a
 freshly booted stack with an empty queue and an empty data dir.

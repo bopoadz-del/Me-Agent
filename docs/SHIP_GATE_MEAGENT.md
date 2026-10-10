@@ -8,11 +8,11 @@ Date: 2026-08-05
 
 Phase A host gates + CI. Phase B (`make verify-airgap`, live Ollama E2E §11.4 step 7) is **REGISTERED ONLY** in `KNOWN_INCOMPLETE.md` — never executed in this ship-gate.
 
-## FINDINGS C — `scripts/render_enroll_hive.py`
+## FINDINGS C — `scripts/enroll_bootstrap_agent.py`
 
 **Decision: keep + fix prints → structured logger.**
 
-- Still operational: `scripts/hive_docker_entrypoint.sh` runs `python scripts/render_enroll_hive.py` before uvicorn; `render.yaml` `dockerCommand` points at that entrypoint.
+- Still operational: `scripts/hive_docker_entrypoint.sh` runs `python scripts/enroll_bootstrap_agent.py` before uvicorn.
 - Not imported by `hive/`, `agent/`, or `common/` runtime modules (grep: only entrypoint / docs).
 - Replaced `print` with `common.logging.get_logger` / `log_event`, plus stderr `StreamHandler` for Docker boot visibility.
 - `make detect` stays green (scripts dir skipped per A2 `SKIP_DIRS`; enroll script itself has no banned `print`).
@@ -102,7 +102,7 @@ Green job list (post-merge main): `Phase A gates` (detect, test-unit, test-integ
 
 ## Runtime touch confirmation
 
-**Zero** changes under `hive/`, `agent/`, or `common/` runtime logic. Only FINDINGS C (`scripts/render_enroll_hive.py`) plus gate/CI/docs/e2e tooling.
+**Zero** changes under `hive/`, `agent/`, or `common/` runtime logic. Only FINDINGS C (`scripts/enroll_bootstrap_agent.py`) plus gate/CI/docs/e2e tooling.
 
 ## Files changed (grouped)
 
@@ -111,7 +111,7 @@ Green job list (post-merge main): `Phase A gates` (detect, test-unit, test-integ
 | ci | `.github/workflows/ci.yml` |
 | gate | `scripts/stub_detector.py`, `tests/unit/test_stub_detector.py`, `Makefile`, `KNOWN_INCOMPLETE.md` |
 | e2e | `tests/e2e/*` |
-| findings-C | `scripts/render_enroll_hive.py` |
+| findings-C | `scripts/enroll_bootstrap_agent.py` |
 | docs | `docs/SHIP_GATE_MEAGENT.md` (this file) |
 
 ## BLOCKED / notes

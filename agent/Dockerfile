@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY common /app/common
 COPY agent /app/agent
 COPY VERSION /app/VERSION
+COPY config/model.env /app/config/model.env
 
 # entrypoint.sh is 100644 in git (Windows checkouts do not carry the exec bit), so
 # it must be made executable here or the container dies with "permission denied"

@@ -25,7 +25,7 @@ from agent.orchestrator.engine import HeadlessOrchestrator, disk_over_limit
 from agent.swarm.registry import BlockRegistry
 from agent.swarm.spawner import SubAgentSpawner
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
-from common.models.llm_client import MockLLMClient, OllamaClient
+from common.models.llm_client import MockLLMClient, OllamaClient, configured_model
 from common.models.schemas import BlockDef, MemoryDelta, MissionProfile, SessionGrant
 
 _logger = get_logger("agent.bootstrapper")
@@ -49,11 +49,10 @@ def _mission_queue_max_depth() -> int:
 
 
 def _build_llm():
-    """Prefer MockLLM under TEST_MODE; OLLAMA_MODEL overrides host model name."""
+    """MockLLM when LLM_CLIENT=mock; otherwise the configured local model."""
     if os.environ.get("LLM_CLIENT", "").lower() == "mock":
         return MockLLMClient()
-    model = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b-instruct")
-    return OllamaClient(model=model)
+    return OllamaClient(model=configured_model())
 
 
 class MissionQueue:

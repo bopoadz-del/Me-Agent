@@ -15,7 +15,7 @@ from agent.swarm.grounding import build_prompt, chunk_evidence, parse_reply
 from agent.swarm.registry import BlockRegistry
 from agent.swarm.tools import TOOL_REGISTRY, AirGapError
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
-from common.models.llm_client import MockLLMClient, OllamaClient
+from common.models.llm_client import MockLLMClient, OllamaClient, configured_model
 from common.models.schemas import BlockDef, PlanStep, StepOutput
 
 _logger = get_logger("agent.spawner")
@@ -50,8 +50,7 @@ def _scrubbed_env(source: Optional[dict[str, str]] = None) -> dict[str, str]:
 def _child_llm():
     if os.environ.get("TEST_MODE", "").lower() == "true":
         return MockLLMClient()
-    model = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b-instruct")
-    return OllamaClient(model=model)
+    return OllamaClient(model=configured_model())
 
 
 def _execute_harness_block(block: BlockDef, step: PlanStep) -> dict[str, Any]:

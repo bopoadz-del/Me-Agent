@@ -4,10 +4,10 @@ build:
 	docker compose build
 
 up:
-	docker compose up -d --wait
+	sh scripts/local_up.sh
 
 down:
-	docker compose down
+	sh scripts/local_down.sh
 
 detect:
 	python3 scripts/stub_detector.py

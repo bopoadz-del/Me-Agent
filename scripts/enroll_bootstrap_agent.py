@@ -1,7 +1,7 @@
-"""One-shot agent enrollment for Render hive boot (secret from env).
+"""One-shot bootstrap agent enrollment at hive boot (secret from env).
 
-Operational utility invoked by scripts/hive_docker_entrypoint.sh (render.yaml
-dockerCommand) before uvicorn. Not imported by hive/agent/common runtime modules.
+Operational utility invoked by scripts/hive_docker_entrypoint.sh before
+uvicorn. Not imported by hive/agent/common runtime modules.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from common.storage.db import open_db
 
 def _logger() -> logging.Logger:
     """File JSON logger plus stderr mirror so Docker boot logs stay visible."""
-    logger = get_logger("render_enroll_hive")
+    logger = get_logger("enroll_bootstrap_agent")
     if not any(isinstance(h, logging.StreamHandler) and h.stream is sys.stderr for h in logger.handlers):
         stream = logging.StreamHandler(sys.stderr)
         stream.setFormatter(logging.Formatter("%(levelname)s %(message)s"))

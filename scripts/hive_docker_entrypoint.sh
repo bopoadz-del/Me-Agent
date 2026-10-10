@@ -2,7 +2,7 @@
 set -eu
 cd /app
 export PYTHONPATH="${PYTHONPATH:-/app}"
-python scripts/render_enroll_hive.py
+python scripts/enroll_bootstrap_agent.py
 # Register every compiled domain kit before serving, so the first agent to
 # authenticate receives the blocks in its session grant.
 BLOCK_KITS_DIR="${BLOCK_KITS_DIR:-/app/domain-kits/generated}"

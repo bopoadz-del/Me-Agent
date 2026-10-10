@@ -77,29 +77,33 @@ jobs:
             echo "AGENT_ID=agent-e2e"
           } >> "$GITHUB_ENV"
 
-      - name: Bring the stack up (hive + ollama + agent)
-        run: docker compose up -d --wait --wait-timeout 900
+      - name: Bring the stack up the owner's way (make up), on the CI stack's own Ollama
+        # Same one command as the local stack; the bundled-ollama profile adds
+        # the Ollama server CI runs itself, with the model from config/model.env.
+        env:
+          COMPOSE_PROFILES: bundled-ollama
+          OLLAMA_URL: http://ollama:11434
+        run: make up
 
-      - name: Stage evidence inside the agent container
-        run: |
-          printf 'Container type: dry. Dwell hours: 24. Base rate: 10 USD/hr.\n' > tariff.txt
-          docker compose exec -T agent-instance mkdir -p /data/evidence
-          docker compose cp tariff.txt agent-instance:/data/evidence/tariff.txt
-
-      - name: Run spec 11.4 step 7
+      - name: Run spec 11.4 step 7 (every evidence mission + the refusal)
+        env:
+          COMPOSE_PROFILES: bundled-ollama
         run: |
           python scripts/live_e2e_check.py \
             --base-url http://localhost:8000 \
             --token "$AGENT_API_TOKEN" \
-            --evidence-path /data/evidence/tariff.txt \
-            --timeout 600
+            --timeout 900
 
       - name: Stack logs (on failure)
         if: failure()
+        env:
+          COMPOSE_PROFILES: bundled-ollama
         run: docker compose logs --tail 200
 
       - name: Tear down
         if: always()
+        env:
+          COMPOSE_PROFILES: bundled-ollama
         run: docker compose down -v
 
   phase-b-registered-skip:
