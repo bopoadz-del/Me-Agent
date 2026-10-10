@@ -64,24 +64,6 @@ def _model_gate(llm: Any) -> Optional[ModelServerGate]:
         return ModelServerGate(llm.base_url, llm.model)
     return None
 
-class MissionQueue:
-    """In-process mission queue with configurable max depth."""
-
-    def __init__(self, max_depth: Optional[int] = None) -> None:
-        depth = max_depth if max_depth is not None else _mission_queue_max_depth()
-        self._max_depth = max(0, int(depth))
-        self._items: deque[Any] = deque()
-
-    def enqueue(self, item: Any) -> bool:
-        if len(self._items) >= self._max_depth:
-            return False
-        self._items.append(item)
-        return True
-
-    def depth(self) -> int:
-        return len(self._items)
-
-
 def _fail(message: str) -> None:
     sys.stderr.write(message + "\n")
     raise SystemExit(1)
@@ -108,24 +90,15 @@ def _validate_env() -> None:
         _fail("INPROCESS_BROKER requires TEST_MODE=true")
 
 
-def _constant_time_eq(a: str, b: str) -> bool:
-    return secrets.compare_digest(a.encode(), b.encode())
-
-
-def _data_dir() -> str:
-    return os.environ.get("DATA_DIR", "/data")
-
-
-def _db_path() -> str:
-    return str(Path(_data_dir()) / "agent.db")
-
-
-def _preload_dir() -> Path:
-    return Path(os.environ.get("PRELOAD_DIR", str(Path(_data_dir()) / "preload")))
+def _data_paths() -> tuple[str, str, Path]:
+    """(data dir, agent db, preload dir), read from the environment at call time."""
+    data_dir = os.environ.get("DATA_DIR", "/data")
+    preload = Path(os.environ.get("PRELOAD_DIR", str(Path(data_dir) / "preload")))
+    return data_dir, str(Path(data_dir) / "agent.db"), preload
 
 
 def _load_preload(store: LocalStore) -> None:
-    preload = _preload_dir()
+    preload = _data_paths()[2]
     mem_file = preload / "memory.sqlite"
     blocks_file = preload / "blocks.json"
     if mem_file.is_file():
@@ -224,7 +197,7 @@ def _create_api(runtime: dict[str, Any]) -> FastAPI:
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="unauthorized")
         token = authorization.split(" ", 1)[1].strip()
-        if not _constant_time_eq(token, api_token):
+        if not secrets.compare_digest(token.encode(), api_token.encode()):
             raise HTTPException(status_code=401, detail="unauthorized")
 
     @app.get("/health")
@@ -234,7 +207,7 @@ def _create_api(runtime: dict[str, Any]) -> FastAPI:
     @app.post("/mission", dependencies=[Depends(_auth)])
     async def post_mission(payload: MissionCreateBody) -> dict[str, Any]:
         # Re-read constraints at request time (subprocess env / seams).
-        if disk_over_limit(_data_dir()):
+        if disk_over_limit(_data_paths()[0]):
             raise HTTPException(status_code=429, detail="disk limit exceeded")
         comms: CommsLink = runtime["comms"]
         max_depth = _mission_queue_max_depth()
@@ -304,12 +277,12 @@ def _resume_running_missions(runtime: dict[str, Any], online: bool) -> None:
 
 def boot(*, serve: bool = True) -> dict[str, Any]:
     _validate_env()
-    data_dir = _data_dir()
+    data_dir, db_path, _preload = _data_paths()
     os.makedirs(data_dir, exist_ok=True)
     if disk_over_limit(data_dir):
         _logger.warning("disk usage over limit — read-only inspection mode")
     airgap = os.environ.get("AIRGAP", "false").lower() == "true"
-    store = LocalStore(_db_path())
+    store = LocalStore(db_path)
     grant: Optional[SessionGrant] = None
     hive_connected = False
     if airgap:
@@ -348,8 +321,7 @@ def boot(*, serve: bool = True) -> dict[str, Any]:
     return result
 
 
-def main(serve: bool = True) -> dict[str, Any]:
-    return boot(serve=serve)
+main = boot  # the module entry point: boot(serve=True)
 
 
 if __name__ == "__main__":

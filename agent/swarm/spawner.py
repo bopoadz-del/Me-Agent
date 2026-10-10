@@ -185,9 +185,6 @@ class SubAgentSpawner:
         self.registry = registry
         self.llm_client = llm_client
 
-    def set_llm(self, llm_client: Any) -> None:
-        self.llm_client = llm_client
-
     def run_block(
         self,
         step: PlanStep,

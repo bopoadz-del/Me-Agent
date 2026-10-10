@@ -48,5 +48,4 @@ curl -X POST http://localhost:8000/mission \
 
 ### Critical-path triviality rule (`TRIVIALITY_ALLOWLIST`)
 
-- Status: **deferred** — stub-body / banned-call detection remains enforced; the extra `<2` meaningful-statement rule is not applied to the pending critical-path set in `scripts/stub_detector.py` (`TRIVIALITY_ALLOWLIST_PENDING`) because legitimate one-liner helpers would require runtime edits outside ship-gate scope
-- Action: audit helpers on pending paths, then restore `TRIVIALITY_ALLOWLIST = TRIVIALITY_ALLOWLIST_PENDING` (or fold helpers) and prove detect red→green
+- Status: **enforced** (owner ruling 2). The `<2` meaningful-statement rule applies to every critical-path file; statements nested in compound statements count. Route handlers (`@<router>.<verb>("/path")`) are exempt as a class, by structure; no file or function name is exempt. The one-line helpers on these paths were folded into their callers.

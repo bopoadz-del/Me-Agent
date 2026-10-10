@@ -73,9 +73,6 @@ class CommsLink:
         with self._lock:
             return len(self.queue)
 
-    def max_depth(self) -> int:
-        return self._max_depth
-
     def handle_command(self, payload: dict[str, Any]) -> None:
         action = payload.get("action")
         if action == "run_mission":

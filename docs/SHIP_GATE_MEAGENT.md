@@ -44,7 +44,7 @@ green_exit=0
 | Phase B verify-airgap | deferred pending Linux+Docker | `make verify-airgap` |
 | Phase B live E2E §11.4 step 7 | deferred pending Linux+Docker+Ollama | curl mission flow from spec |
 | Windows spawn caveat | WEAK on Windows | re-run on Linux in Phase B |
-| Critical-path triviality allowlist | deferred (helpers trip `<2` rule; stub-body still enforced) | restore `TRIVIALITY_ALLOWLIST` after helper audit |
+| Critical-path triviality allowlist | enforced (ruling 2: route handlers exempt by structure; helpers folded) | — |
 
 ## FINDINGS E — `tests/e2e/`
 
@@ -118,5 +118,5 @@ Green job list (post-merge main): `Phase A gates` (detect, test-unit, test-integ
 
 1. HTTPS `gh` OAuth lacked `workflow` scope for pushing `.github/workflows/ci.yml`; push succeeded via **SSH**. No remaining push blocker.
 2. Spec file `SELF_AGENT_SPEC_V1.md` still lives on open PR #1 — not on main at ship time; no conflict with Phase B registration.
-3. Triviality `<2` rule temporarily empty allowlist — registered in KNOWN_INCOMPLETE (not hollow reachable code). Stub-body / banned-call / planted-hollow completeness still enforced.
+3. Triviality `<2` rule: enforced since owner ruling 2 (route handlers exempt by structure).
 4. Phase B never executed (REGISTERED ONLY).

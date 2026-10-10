@@ -701,10 +701,7 @@ def _build_orchestrator(registry, llm_client, tmp_path: Path):
         pass
 
     spawner = SubAgentSpawner(registry)
-    if hasattr(spawner, "llm_client"):
-        spawner.llm_client = llm_client
-    elif hasattr(spawner, "set_llm"):
-        spawner.set_llm(llm_client)
+    spawner.llm_client = llm_client
 
     try:
         return HeadlessOrchestrator(registry, retriever, spawner, store)

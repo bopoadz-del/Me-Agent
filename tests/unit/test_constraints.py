@@ -113,10 +113,10 @@ def test_solo_mode_activates(monkeypatch, tmp_path):
 
     monkeypatch.setattr("agent.memory.time.time", _fake_time)
     engine._last_success = frozen[0]
-    engine.note_sync_failure()
+    engine.mark_failure()
     assert engine.solo_mode is False
     frozen[0] = frozen[0] + 8 * 86400.0
-    engine.note_sync_failure()
+    engine.mark_failure()
     assert engine.solo_mode is True
 
 

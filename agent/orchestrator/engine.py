@@ -52,25 +52,18 @@ def _topological_sort(blocks: list[Any]) -> list[Any]:
 _WORD = re.compile(r"[a-z0-9]+")
 
 
-def _words(text: str) -> set[str]:
-    return {w for w in _WORD.findall(text.lower()) if len(w) >= 3}
-
-
-def _related(a: str, b: str) -> bool:
-    """Same word up to inflection: one is a prefix of the other ("tariff"/"tariffs")."""
-    return a.startswith(b) or b.startswith(a)
-
-
-def _relevance(mission_words: set[str], block: Any) -> int:
-    """Mission words that name this block, read from its id and name only."""
-    identity = _words(f"{block.block_id} {block.name}")
-    return sum(1 for w in mission_words if any(_related(w, i) for i in identity))
-
-
 def _select_blocks(natural_language: str, candidates: list[Any]) -> list[Any]:
-    """The candidates the mission names most strongly. Empty when none is named."""
-    mission_words = _words(natural_language)
-    scored = [(_relevance(mission_words, b), b) for b in candidates]
+    """The candidates the mission names most strongly. Empty when none is named.
+
+    A block's relevance is the number of mission words (3+ letters) that name it,
+    read from its id and name only; a word names it up to inflection, one being
+    a prefix of the other ("tariff"/"tariffs")."""
+    mission_words = {w for w in _WORD.findall(natural_language.lower()) if len(w) >= 3}
+    scored = []
+    for block in candidates:
+        identity = [w for w in _WORD.findall(f"{block.block_id} {block.name}".lower()) if len(w) >= 3]
+        score = sum(1 for w in mission_words if any(w.startswith(i) or i.startswith(w) for i in identity))
+        scored.append((score, block))
     best = max((score for score, _ in scored), default=0)
     if best == 0:
         return []

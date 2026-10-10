@@ -1079,6 +1079,12 @@ Triviality check — **calls count as meaningful** (an `ast.Expr` wrapping an
 **only** to the components this spec names, via an explicit allowlist — otherwise it
 cries wolf on legitimate one-liners and gets disabled.
 
+> Owner ruling 2: route handlers (a function decorated `@<router>.<verb>("/path", ...)`)
+> are exempt from the triviality check as a class, by structure; no per-file or
+> per-name exemption. Statements nested inside compound statements count toward
+> the two. `scripts/stub_detector.py` is the authority where it differs from the
+> listing below.
+
 ```python
 #!/usr/bin/env python3
 """Zero-tolerance stub detector. Exit 1 on any finding."""
