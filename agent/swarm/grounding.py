@@ -309,17 +309,68 @@ def ground(
     return (sorted(chosen) if not unheld else []), unheld
 
 
+def _operand(name: str, upstream: Any, chunks: list[Chunk]) -> Optional[float]:
+    """The one value an operand can take: from an earlier step's verified
+    result under that name, else the single number the evidence holds beside
+    that label. None when there is no such value or more than one."""
+    found: set[float] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, val in node.items():
+                if key == name and isinstance(val, (int, float)) and not isinstance(val, bool):
+                    found.add(float(val))
+                walk(val)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(upstream)
+    if not found:
+        found = {n for c in chunks for n in _numbers(c.text) if _holds_number(c, name, n)}
+    return found.pop() if len(found) == 1 else None
+
+
+def apply_formulas(
+    result: dict[str, Any], chunks: list[Chunk], formulas: dict[str, str], upstream: Any
+) -> dict[str, Any]:
+    """A field the kit defines by a formula is computed, not taken from the
+    model: when every operand has exactly one verified value, the formula
+    gives the field's value. Otherwise the model's value stands and must be
+    grounded like any other."""
+    import ast
+
+    out = dict(result)
+    for field, expr in formulas.items():
+        if field not in out:
+            continue
+        try:
+            names = {n.id for n in ast.walk(ast.parse(expr, mode="eval")) if isinstance(n, ast.Name)}
+        except SyntaxError:
+            continue
+        env = {name: _operand(name, upstream, chunks) for name in names}
+        if any(v is None for v in env.values()):
+            continue
+        value = _evaluate(expr, env)
+        if value is not None:
+            out[field] = int(value) if float(value).is_integer() else round(value, 6)
+    return out
+
+
 def parse_reply(
     raw: dict[str, Any],
     chunks: list[Chunk],
     output_schema: dict[str, Any],
     formulas: Optional[dict[str, str]] = None,
+    upstream: Any = None,
 ) -> tuple[dict[str, Any], list[dict[str, str]], list[str]]:
     """Return (result, citations, unheld fields) from a model reply."""
     if isinstance(raw.get("result"), dict):
         result = dict(raw["result"])
     else:
         result = {k: v for k, v in raw.items() if k not in _DROP_KEYS}
+    if formulas:
+        result = apply_formulas(result, chunks, formulas, upstream)
     indices, unheld = ground(result, chunks, _cited_indices(raw, chunks), formulas)
     citations = [{"source": chunks[i].source, "excerpt": chunks[i].text} for i in indices]
     properties = output_schema.get("properties") if isinstance(output_schema, dict) else None

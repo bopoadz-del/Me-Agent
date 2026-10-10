@@ -122,7 +122,7 @@ def _child_worker(
                 feedback = "the reply was not a JSON object"
                 continue
             result, citations, unheld = parse_reply(
-                raw, chunks, block.output_json_schema, block.formulas
+                raw, chunks, block.output_json_schema, block.formulas, context
             )
             try:
                 jsonschema.validate(instance=result, schema=block.output_json_schema)
