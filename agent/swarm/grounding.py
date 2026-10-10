@@ -91,6 +91,42 @@ def _cited_indices(raw: dict[str, Any], chunks: list[Chunk]) -> list[int]:
     return indices
 
 
+
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _scalars(value: Any) -> list[Any]:
+    if isinstance(value, bool) or value is None:
+        return []
+    if isinstance(value, (int, float, str)):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _scalars(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _scalars(v)]
+    return []
+
+
+def _holds(chunk: str, value: Any) -> bool:
+    if isinstance(value, str):
+        word = value.strip()
+        if len(word) < 2:
+            return False
+        return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", chunk, re.IGNORECASE) is not None
+    return any(float(n) == float(value) for n in _NUMBER.findall(chunk))
+
+
+def _value_grounded_indices(result: dict[str, Any], chunks: list[Chunk]) -> list[int]:
+    """When the model cites no line, the lines holding the result's own values.
+
+    A small model can answer correctly yet skip the "cite" list (live: the
+    tariff lookup on llama3.2:3b at temperature 0). Each result value -- a
+    number equal as a number, a string as a whole word -- selects the evidence
+    lines that contain it; the excerpt is still the line itself, so it stays
+    verbatim, and a value found nowhere in the evidence selects nothing."""
+    values = _scalars({k: v for k, v in result.items() if k not in _DROP_KEYS})
+    return [i for i, chunk in enumerate(chunks) if any(_holds(chunk.text, v) for v in values)]
+
 def parse_reply(
     raw: dict[str, Any], chunks: list[Chunk], output_schema: dict[str, Any]
 ) -> tuple[dict[str, Any], list[dict[str, str]]]:
@@ -99,9 +135,10 @@ def parse_reply(
         result = dict(raw["result"])
     else:
         result = {k: v for k, v in raw.items() if k not in _DROP_KEYS}
+    indices = _cited_indices(raw, chunks) or _value_grounded_indices(result, chunks)
     citations = [
         {"source": chunks[i].source, "excerpt": chunks[i].text}
-        for i in _cited_indices(raw, chunks)
+        for i in indices
     ]
     properties = output_schema.get("properties") if isinstance(output_schema, dict) else None
     if isinstance(properties, dict) and "citations" in properties:
