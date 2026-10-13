@@ -10,36 +10,24 @@ Format (one per line): `- path: relative/path.py`
 
 (none — zero hollow paths permitted on this branch)
 
-## Phase B — REGISTERED ONLY (never execute in Phase A / host CI)
+## Phase B — executed in CI (Linux + Docker runners)
+
+Both Phase B items now run on every code change; neither is skipped.
 
 ### verify-airgap
 
-- Status: **deferred** pending Linux + Docker + Ollama reachable inside the container
-- Command: `make verify-airgap`
-- CI: skipped with explicit job/step reason (not silent absence)
-- Amendment A4 consequence: `agent/security/airgap.py` no longer relaxes any check under
-  `TEST_MODE`, and neither the Makefile target nor `agent/Dockerfile.airgap` sets it. The
-  verifier's Ollama probe (`OLLAMA_URL`, default `http://127.0.0.1:11434`) therefore fails
-  closed, and `agent/Dockerfile.airgap` installs no Ollama — so `make verify-airgap` exits 1
-  until an Ollama runs inside the `--network none` container. That is honest failure, not a
-  regression: the TEST_MODE overrides it replaced reported "ollama skipped in test mode" as a
-  pass.
+- Status: **runs in CI**: job "Phase B verify-airgap (spec 8.7)", command `make verify-airgap`
+- The verifier (`agent/security/airgap.py`) keeps every check unconditional (amendment A4): no
+  `TEST_MODE` relaxation. Its Ollama probe needs a model server answering inside the
+  `--network none` container, so `agent/Dockerfile.airgap` carries the Ollama binary from the
+  same digest-pinned image the stack's bundled server uses, and `agent/airgap_entrypoint.sh`
+  starts it on loopback before the command runs.
 
 ### Live E2E — SELF_AGENT_SPEC_V1.md §11.4 step 7
 
-- Status: **deferred** pending Linux + Docker + Ollama
-- Command (from spec §11.4 step 7):
-
-```bash
-echo "Container type: dry. Dwell hours: 24. Base rate: 10 USD/hr." \
-  > /tmp/evidence/tariff.txt
-curl -X POST http://localhost:8000/mission \
-  -H "Authorization: Bearer $AGENT_API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"natural_language":"Calculate berth fee","domain_hint":"port_terminal","attached_evidence":[{"type":"txt","path":"/tmp/evidence/tariff.txt"}]}'
-```
-
-(Requires `docker compose up` with live Ollama — not MockLLM.)
+- Status: **runs in CI**: job "Phase B live E2E (spec 11.4 step 7)": `make up` on the bundled
+  Ollama, then `scripts/live_e2e_check.py` (every evidence mission plus the refusal).
+- The spec's single curl mission is a subset of what that job checks.
 
 ### Windows spawn caveat
 
