@@ -7,7 +7,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Optional
 
-from common.models.schemas import LogEntry
+from common.models.schemas import INPUT_BOUNDS, LogEntry
 
 OPERATIONAL_CONSTRAINTS = {
     "max_disk_gb": 10,
@@ -17,6 +17,7 @@ OPERATIONAL_CONSTRAINTS = {
     "max_subagent_processes": 8,
     "subagent_default_timeout_sec": 60,
     "mission_queue_max_depth": 100,
+    **INPUT_BOUNDS,
 }
 
 

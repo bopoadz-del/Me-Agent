@@ -71,6 +71,15 @@ class HiveMessage(BaseModel):
 
 # ── Missions & execution ───────────────────────────────────────────────────────
 
+#: Size bounds on what the agent and hive accept (operational constraints,
+#: spec Section 10: common.logging.OPERATIONAL_CONSTRAINTS includes them).
+INPUT_BOUNDS = {
+    "max_mission_text_chars": 20_000,
+    "max_evidence_items": 50,
+    "max_evidence_file_mb": 50,
+    "max_memory_value_kb": 256,
+}
+
 #: A mission id names a directory (DATA_DIR/evidence/<id>) and a row: a plain
 #: name of letters, digits, "_" and "-" (a uuid fits), never a path part.
 MISSION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
@@ -91,9 +100,11 @@ class MissionProfile(BaseModel):
     def _plain_mission_id(cls, value: str) -> str:
         return require_mission_id(value)
 
-    natural_language: str
+    natural_language: str = Field(max_length=INPUT_BOUNDS["max_mission_text_chars"])
     domain_hint: Optional[str] = None
-    attached_evidence: list[dict[str, str]] = Field(default_factory=list)
+    attached_evidence: list[dict[str, str]] = Field(
+        default_factory=list, max_length=INPUT_BOUNDS["max_evidence_items"]
+    )
     required_confidence: float = 0.9
     max_cost_usd: float = 1.0
     priority: int = 5               # 1 = highest, 10 = lowest

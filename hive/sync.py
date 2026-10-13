@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from common.models.schemas import HiveMessage, MemoryDelta, SyncConflict
+from common.models.schemas import INPUT_BOUNDS, HiveMessage, MemoryDelta, SyncConflict
 from common.storage.db import embedding_dim
 
 
@@ -263,6 +263,17 @@ def handle_agent_delta(
     operation = payload.get("operation", "upsert")
     value = payload.get("value")
     embedding = payload.get("embedding")
+    max_bytes = int(INPUT_BOUNDS["max_memory_value_kb"]) * 1024
+    if len(json.dumps(value).encode("utf-8")) > max_bytes:
+        # Not stored; the agent is told why rather than disconnected.
+        return [
+            HiveMessage(
+                msg_type="ack",
+                session_id=session_id,
+                payload={"key": key, "refused": f"memory value too large (over {max_bytes} bytes)"},
+                vector_clock=hive_vector_clock(conn),
+            )
+        ]
     hive_state = latest_state_for_key(conn, key)
 
     if hive_state is None:

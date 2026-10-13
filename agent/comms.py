@@ -7,6 +7,7 @@ from collections import deque
 from typing import Any, Callable, Optional
 
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
+from agent.orchestrator.engine import disk_over_limit
 from agent.swarm.tools import intake_evidence
 from common.models.schemas import ExecutionResult, MissionProfile, StepOutput
 
@@ -79,6 +80,9 @@ class CommsLink:
             raw = payload.get("profile") or payload
             profile = MissionProfile.model_validate(raw)
             try:
+                # The disk limit POST /mission applies holds for a hive-sent mission too.
+                if disk_over_limit(os.environ.get("DATA_DIR", "/data")):
+                    raise PermissionError("disk limit exceeded")
                 # Ruling 1: hive-sent evidence enters the whitelist the same way.
                 profile.attached_evidence = intake_evidence(
                     profile.attached_evidence, profile.mission_id
