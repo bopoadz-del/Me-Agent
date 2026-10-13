@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -32,7 +33,7 @@ def test_compiler_generates_valid_blocks(tmp_generated_dir):
         with open(p) as f:
             BlockDef.model_validate(json.load(f))
     r = subprocess.run(
-        ["python3", "-m", "pytest", "tests/generated/", "-q"],
+        [sys.executable, "-m", "pytest", "tests/generated/", "-q"],
         capture_output=True,
         text=True,
     )
