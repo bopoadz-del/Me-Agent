@@ -46,3 +46,9 @@ def test_outcomes_read_every_result_kind(tmp_path):
         "tests.unit.test_x::test_err": "error",
         "tests.unit.test_x::test_skip": "skipped",
     }
+
+
+def test_a_file_that_cannot_import_on_base_does_not_hide_the_others(tmp_path):
+    cmd = red_proof.pytest_command(["tests/unit/test_a.py", "tests/unit/test_b.py"], tmp_path / "r.xml")
+    assert "--continue-on-collection-errors" in cmd
+    assert "tests/unit/test_a.py" in cmd and "tests/unit/test_b.py" in cmd
