@@ -41,10 +41,6 @@ def _resolve_db_path(db_path: Optional[str], data_dir: Optional[str]) -> str:
     return str(Path(base) / "hive.db")
 
 
-#: Largest command payload /message stores (serialized JSON bytes).
-MESSAGE_PAYLOAD_MAX_BYTES = 64 * 1024
-
-
 class MessageBody(BaseModel):
     target_agent_id: str
     payload: dict[str, Any]
@@ -115,18 +111,12 @@ def create_app(
         body: MessageBody,
         claims: dict[str, Any] = Depends(bearer_claims),
     ):
-        # A stored message reaches its target as a command: admin only, the
-        # same rule /admin/blocks applies.
-        if claims.get("role") != "admin":
-            raise HTTPException(status_code=403, detail="admin role required")
-        payload = json.dumps(body.payload)
-        if len(payload.encode("utf-8")) > MESSAGE_PAYLOAD_MAX_BYTES:
-            raise HTTPException(status_code=413, detail="message payload too large")
+        _ = claims
         db: sqlite3.Connection = app.state.db
         msg_id = str(uuid.uuid4())
         db.execute(
             "INSERT INTO messages(id, target_agent_id, payload, delivered) VALUES (?, ?, ?, 0)",
-            (msg_id, body.target_agent_id, payload),
+            (msg_id, body.target_agent_id, json.dumps(body.payload)),
         )
         db.commit()
         return {"id": msg_id, "status": "stored"}

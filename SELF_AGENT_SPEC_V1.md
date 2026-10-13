@@ -464,7 +464,7 @@ async def test_mission_api_requires_bearer(agent_api):
 | `GET /auth/challenge` | none (rate-limited: 10/min/agent_id) | Issue `AuthChallenge` |
 | `POST /auth/prove` | proof | Verify, return `SessionGrant` (Section 5.2). Registers the agent connection. A second **different** `agent_id` proving while one is enrolled-and-active → 409 (V1 is single-agent). |
 | `WS /sync` | JWT first-frame | Bidirectional sync (Section 6.3) |
-| `POST /message` | JWT, admin role | Store `{"target_agent_id", "payload"}` in `messages`; delivered on next sync |
+| `POST /message` | JWT | Store `{"target_agent_id", "payload"}` in `messages`; delivered on next sync |
 | `POST /admin/blocks` | JWT + `role=admin` claim | Upsert list of `BlockDef`; increments `version_clock` on change |
 | `POST /lend`, `POST /lend/redeem`, `POST /billing/*` | — | HTTP 501 `{"detail": "V2"}` |
 
