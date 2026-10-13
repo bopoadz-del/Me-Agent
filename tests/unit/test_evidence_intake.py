@@ -62,7 +62,10 @@ def test_a_path_outside_the_whitelist_and_the_intake_dirs_is_refused(dirs):
 def test_a_symlink_in_an_intake_dir_cannot_smuggle_an_outside_file(dirs):
     _data, intake, outside = dirs
     (outside / "secret.txt").write_text("nope", encoding="utf-8")
-    (intake / "link.txt").symlink_to(outside / "secret.txt")
+    try:
+        (intake / "link.txt").symlink_to(outside / "secret.txt")
+    except OSError as exc:  # e.g. Windows without the symlink privilege
+        pytest.skip(f"this OS cannot create symlinks here ({exc.__class__.__name__}: {exc.strerror}); runs on Linux CI")
     with pytest.raises(PermissionError):
         tools.intake_evidence([{"type": "txt", "path": str(intake / "link.txt")}], "m-4")
 
