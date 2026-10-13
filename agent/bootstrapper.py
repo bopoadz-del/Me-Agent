@@ -139,7 +139,8 @@ def _load_preload(store: LocalStore) -> None:
         store.apply_blocks(blocks)
 
 
-def _authenticate_online() -> SessionGrant:
+def _hive_login() -> SessionGrant:
+    """Challenge/prove against the hive; RuntimeError when it refuses."""
     hive_url = _require("HIVE_URL").rstrip("/")
     agent_id = _require("AGENT_ID")
     secret = _require("AGENT_SECRET")
@@ -151,8 +152,16 @@ def _authenticate_online() -> SessionGrant:
             json={"agent_id": agent_id, "nonce": nonce, "proof": proof},
         )
         if response.status_code != 200:
-            _fail(f"hive auth failed: {response.status_code} {response.text}")
+            raise RuntimeError(f"hive auth failed: {response.status_code} {response.text}")
         return SessionGrant.model_validate(response.json())
+
+
+def _authenticate_online() -> SessionGrant:
+    try:
+        return _hive_login()
+    except RuntimeError as exc:
+        _fail(str(exc))
+        raise
 
 
 def _build_runtime(store: LocalStore, grant: Optional[SessionGrant] = None) -> dict[str, Any]:
@@ -175,6 +184,7 @@ def _build_runtime(store: LocalStore, grant: Optional[SessionGrant] = None) -> d
             _require("HIVE_URL"),
             grant.session_token,
             comms=comms,
+            reauth=lambda: _hive_login().session_token,
         )
 
         def _publish_to_hive(message: dict[str, Any]) -> None:
