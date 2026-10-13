@@ -10,9 +10,13 @@ applies, and a payload larger than MESSAGE_PAYLOAD_MAX_BYTES is refused.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 
 import httpx
 
+from common.models.schemas import AuthProof
+from hive import admin_cli
 from hive import auth as hive_auth
 from hive import main as hive_main
 from hive.main import create_app
@@ -35,9 +39,16 @@ def _post(app, token: str, payload: dict) -> int:
 
 
 def test_an_agent_session_cannot_command_another_agent(tmp_path):
-    app = create_app(db_path=str(tmp_path / "hive.db"), jwt_key=KEY)
-    agent_token = hive_auth.mint_session_token("agent-1", KEY)
-    assert _post(app, agent_token, {"action": "run_mission"}) == 403
+    db = str(tmp_path / "hive.db")
+    secret = admin_cli.enroll_agent("agent-1", db_path=db)
+    app = create_app(db_path=db, jwt_key=KEY)
+    nonce = hive_auth.issue_challenge(app.state.db, "agent-1").nonce
+    proof = hmac.new(secret.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+    grant, status, _ = hive_auth.verify_and_grant(
+        app.state.db, AuthProof(agent_id="agent-1", nonce=nonce, proof=proof), KEY
+    )
+    assert status == 200, "a live agent session"
+    assert _post(app, grant.session_token, {"action": "run_mission"}) == 403
 
 
 def test_an_admin_can_command_an_agent(tmp_path):
