@@ -155,21 +155,20 @@ jobs:
           COMPOSE_PROFILES: bundled-ollama
         run: docker compose down -v
 
-  phase-b-registered-skip:
-    name: Phase B registered skip
+  phase-b-verify-airgap:
+    name: Phase B verify-airgap (spec 8.7)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: Skip verify-airgap (registered in KNOWN_INCOMPLETE.md)
-        run: |
-          echo "::notice::SKIP Phase B make verify-airgap — deferred pending Linux+Docker (see KNOWN_INCOMPLETE.md). Command when unblocked: make verify-airgap"
-          test -f KNOWN_INCOMPLETE.md
-          grep -q "make verify-airgap" KNOWN_INCOMPLETE.md
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-      - name: Skip live E2E §11.4 step 7 (registered in KNOWN_INCOMPLETE.md)
+      - name: make verify-airgap (--network none container, local Ollama only)
         run: |
-          echo "::notice::SKIP Phase B live E2E (SELF_AGENT_SPEC_V1.md §11.4 step 7) — deferred pending Linux+Docker+Ollama (see KNOWN_INCOMPLETE.md)."
-          grep -q "11.4" KNOWN_INCOMPLETE.md
+          make verify-airgap

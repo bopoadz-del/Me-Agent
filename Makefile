@@ -27,7 +27,7 @@ test: detect test-unit test-integration test-e2e
 compile-domain:
 	python3 -m domain_kits.compiler.engine --sheet domain-kits/sheets/port_ops.yaml
 
-# Phase B — REGISTERED in KNOWN_INCOMPLETE.md. Do not run on Windows host CI.
+# Phase B: runs in CI (job "Phase B verify-airgap"). Needs Linux + Docker.
 verify-airgap:
 	python3 tests/fixtures/preload/build_memory_sqlite.py
 	docker build -f agent/Dockerfile.airgap -t self_agent_airgap .
