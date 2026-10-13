@@ -52,6 +52,15 @@ def outcomes(junit_xml: str) -> dict[str, str]:
     return result
 
 
+def pytest_command(files: list[str], report: Path) -> list[str]:
+    """One file that cannot even be imported on the base must not hide the
+    outcomes of the others: collection errors are reported, the rest still run."""
+    return [
+        sys.executable, "-m", "pytest", *files, "-q", "-p", "no:cacheprovider",
+        "--continue-on-collection-errors", f"--junitxml={report}",
+    ]
+
+
 def _git(*args: str, cwd: Path = ROOT) -> str:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
 
@@ -63,11 +72,7 @@ def _run_tests(checkout: Path, files: list[str], report: Path) -> dict[str, str]
     env["DATA_DIR"] = str(data)
     # The package layout (domain-kits -> domain_kits) of the tree under test.
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", str(checkout), "--no-deps"], check=True)
-    subprocess.run(
-        [sys.executable, "-m", "pytest", *files, "-q", "-p", "no:cacheprovider", f"--junitxml={report}"],
-        cwd=checkout,
-        env=env,
-    )
+    subprocess.run(pytest_command(files, report), cwd=checkout, env=env)
     if not report.exists():
         return {f: "error" for f in files}
     return outcomes(str(report))
