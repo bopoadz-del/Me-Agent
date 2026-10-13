@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket,
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from common.http_limits import REQUEST_BODY_MAX_BYTES, BodySizeLimit
 from common.models.schemas import AuthProof, BlockDef, HiveMessage
 from common.storage.db import open_db
 from hive import auth as hive_auth
@@ -67,6 +68,8 @@ def create_app(
     version = _read_version()
 
     app = FastAPI(title="self-agent-hive", version=version)
+    # Bounded before routing: no body over the cap is read, authenticated or not.
+    app.add_middleware(BodySizeLimit, max_bytes=REQUEST_BODY_MAX_BYTES)
     app.state.db = conn
     app.state.jwt_key = key
     app.state.db_path = resolved_db
