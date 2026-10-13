@@ -85,10 +85,16 @@ def create_app(
             claims = jwt.decode(token, app.state.jwt_key, algorithms=[hive_auth.JWT_ALGORITHM])
         except Exception as exc:
             raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL) from exc
-        # An agent's token is good only while it is that agent's current session.
-        if claims.get("role") != "admin" and not hive_auth.is_current_session(
-            app.state.db, str(claims.get("sub")), claims.get("jti")
-        ):
+        # An agent's token is good only while it is that agent's current session;
+        # an admin token only while the epoch it was minted under is current.
+        if claims.get("role") == "admin":
+            try:
+                epoch = int(claims.get("epoch", 0))
+            except (TypeError, ValueError):
+                epoch = -1
+            if epoch != hive_auth.admin_epoch(app.state.db):
+                raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL)
+        elif not hive_auth.is_current_session(app.state.db, str(claims.get("sub")), claims.get("jti")):
             raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL)
         return claims
 

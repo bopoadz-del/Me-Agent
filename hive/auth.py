@@ -172,11 +172,30 @@ def release_agent(conn: sqlite3.Connection, agent_id: str, session_id: Optional[
     conn.commit()
 
 
-def mint_admin_token(jwt_key: str, ttl_seconds: int = 3600) -> str:
+def admin_epoch(conn: sqlite3.Connection) -> int:
+    """The current admin token epoch (0 until the first revocation)."""
+    row = conn.execute("SELECT value FROM hive_settings WHERE key = 'admin_epoch'").fetchone()
+    return int(row["value"]) if row is not None else 0
+
+
+def advance_admin_epoch(conn: sqlite3.Connection) -> int:
+    """Revoke every admin token issued so far: tokens carry the epoch they were
+    minted under and are accepted only while it is current."""
+    new = admin_epoch(conn) + 1
+    conn.execute(
+        "INSERT INTO hive_settings(key, value) VALUES ('admin_epoch', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (str(new),),
+    )
+    conn.commit()
+    return new
+
+
+def mint_admin_token(jwt_key: str, ttl_seconds: int = 3600, epoch: int = 0) -> str:
     key = require_jwt_key(jwt_key)
     now = int(time.time())
     return jwt.encode(
-        {"sub": "admin", "role": "admin", "iat": now, "exp": now + ttl_seconds},
+        {"sub": "admin", "role": "admin", "epoch": int(epoch), "iat": now, "exp": now + ttl_seconds},
         key,
         algorithm=JWT_ALGORITHM,
     )

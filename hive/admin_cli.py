@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from common.storage.db import open_db
-from hive.auth import mint_admin_token, require_jwt_key, set_agent_secret
+from hive.auth import admin_epoch, advance_admin_epoch, mint_admin_token, require_jwt_key, set_agent_secret
 from hive.blocks import load_block_files, upsert_blocks
 
 
@@ -58,9 +58,23 @@ def register_blocks(paths: list[str], db_path: str | None = None) -> list[str]:
     return [block.block_id for block in changed]
 
 
-def mint_admin(jwt_key: str | None = None) -> str:
+def mint_admin(jwt_key: str | None = None, db_path: str | None = None) -> str:
+    """An admin token under the hive's current admin epoch."""
     key = require_jwt_key(jwt_key or os.environ.get("HIVE_JWT_KEY"))
-    return mint_admin_token(key)
+    conn = open_db(_db_path_from_env(db_path))
+    try:
+        return mint_admin_token(key, epoch=admin_epoch(conn))
+    finally:
+        conn.close()
+
+
+def revoke_admin_tokens(db_path: str | None = None) -> int:
+    """End every admin token issued so far; returns the new epoch."""
+    conn = open_db(_db_path_from_env(db_path))
+    try:
+        return advance_admin_epoch(conn)
+    finally:
+        conn.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,8 +93,10 @@ def main(argv: list[str] | None = None) -> int:
     reg_p.add_argument("paths", nargs="+")
     reg_p.add_argument("--db", dest="db_path", default=None)
 
-    admin_p = sub.add_parser("token", help="mint an admin JWT")
+    admin_p = sub.add_parser("token", help="mint an admin JWT, or revoke every admin JWT issued so far")
+    admin_p.add_argument("action", nargs="?", choices=["mint", "revoke"], default="mint")
     admin_p.add_argument("--jwt-key", dest="jwt_key", default=None)
+    admin_p.add_argument("--db", dest="db_path", default=None)
 
     args = parser.parse_args(argv)
     if args.command == "agent" and args.agent_cmd == "add":
@@ -91,8 +107,12 @@ def main(argv: list[str] | None = None) -> int:
         changed = register_blocks(args.paths, db_path=args.db_path)
         sys.stdout.write(f"registered {len(changed)} changed block(s)\n")
         return 0
+    if args.command == "token" and args.action == "revoke":
+        epoch = revoke_admin_tokens(db_path=args.db_path)
+        sys.stdout.write(f"admin tokens revoked; admin epoch is now {epoch}\n")
+        return 0
     if args.command == "token":
-        token = mint_admin(args.jwt_key)
+        token = mint_admin(args.jwt_key, db_path=args.db_path)
         sys.stdout.write(token + "\n")
         return 0
     return 1

@@ -9,7 +9,7 @@ import sqlite_vec
 
 # Local only (owner ruling 6): stock sqlite3 + sqlite-vec, no hosted fallback.
 
-CODE_SCHEMA_VERSION = 3
+CODE_SCHEMA_VERSION = 4
 
 
 def embedding_dim() -> int:
@@ -123,10 +123,16 @@ def _migration_003(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE agents ADD COLUMN session_id TEXT")
 
 
+def _migration_004(conn: sqlite3.Connection) -> None:
+    """Hive-wide settings (the admin token epoch): one value per key."""
+    conn.execute("CREATE TABLE IF NOT EXISTS hive_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migration_001),
     (2, _migration_002),
     (3, _migration_003),
+    (4, _migration_004),
 ]
 
 
