@@ -71,6 +71,9 @@ jobs:
       - name: Every evidence mission + the refusal
         env:
           COMPOSE_PROFILES: bundled-ollama
+        # bash without pipefail let `checker | tee` report success on a failed
+        # checker: every leg of the first bake-off read green.
+        shell: bash -eo pipefail {0}
         run: |
           python scripts/live_e2e_check.py \
             --base-url http://localhost:8000 \
