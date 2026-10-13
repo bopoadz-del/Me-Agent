@@ -89,7 +89,7 @@ def test_a_hive_command_with_outside_evidence_is_refused_and_reported(dirs):
     _data, _intake, outside = dirs
     (outside / "secret.txt").write_text("nope", encoding="utf-8")
     sent: list[dict] = []
-    link = CommsLink.__new__(CommsLink)
+    link = CommsLink(orchestrator=None)
     link.enqueue = lambda profile: sent.append({"queued": profile}) or True
     link._emit_block_update = lambda result: sent.append({"result": result})
     link.handle_command(

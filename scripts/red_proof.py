@@ -1,8 +1,10 @@
 """Red proof: a pull request's new or changed tests must fail before its fix.
 
 For a base and a head commit, this takes ONLY the test files the head adds or
-changes (tests/**/test_*.py), lays them over a checkout of the base, and runs
-them there: at least one must fail (or error) on the base. It then runs the
+changes (tests/**/test_*.py) since its fork point -- the git merge-base, which
+a pull request's own diff is computed against, never the target's tip -- lays
+them over a checkout of that fork point, and runs them there: at least one
+must fail (or error) on the base. It then runs the
 same files on the head, where every one must pass. The names of the tests
 that were red on the base are printed, one per line, under "red on base:".
 
@@ -65,6 +67,20 @@ def _git(*args: str, cwd: Path = ROOT) -> str:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
 
 
+def proof_base(base: str, head: str, cwd: Path = ROOT) -> str:
+    """The fork point of the head from the target branch (git merge-base), the
+    same base a pull request's own diff is computed against. Proving against
+    the target's tip instead would count tests the target changed after the
+    fork as the pull request's."""
+    return _git("merge-base", base, head, cwd=cwd).strip()
+
+
+def files_under_proof(base: str, head: str, cwd: Path = ROOT) -> list[str]:
+    """The test files the head adds or changes since its fork point."""
+    fork = proof_base(base, head, cwd=cwd)
+    return changed_test_files(_git("diff", "--name-only", "--diff-filter=AMR", fork, head, cwd=cwd).split())
+
+
 def _run_tests(checkout: Path, files: list[str], report: Path) -> dict[str, str]:
     env = {**os.environ, "PYTHONPATH": str(checkout)}
     data = Path(tempfile.mkdtemp(prefix="red-proof-data-"))
@@ -102,8 +118,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--head", required=True)
     args = ap.parse_args(argv)
 
-    diff = _git("diff", "--name-only", "--diff-filter=AMR", args.base, args.head).split()
-    files = changed_test_files(diff)
+    fork = proof_base(args.base, args.head)
+    files = files_under_proof(args.base, args.head)
+    print(f"red-proof: fork point {fork[:12]} (merge-base of {args.base[:12]} and {args.head[:12]})")
     if not files:
         print("red-proof: skipped -- this change adds or changes no test file (tests/**/test_*.py).")
         return 0
@@ -113,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # The base with only the head's test files laid over it, then the head
         # itself: each in its own worktree, whatever is checked out here.
-        on_base = _run_at(args.base, files, work / "base", work / "base.xml", overlay_from=args.head)
+        on_base = _run_at(fork, files, work / "base", work / "base.xml", overlay_from=args.head)
         on_head = _run_at(args.head, files, work / "head", work / "head.xml")
     finally:
         shutil.rmtree(work, ignore_errors=True)
