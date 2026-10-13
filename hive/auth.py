@@ -108,13 +108,7 @@ def _load_blocks(conn: sqlite3.Connection) -> list[BlockDef]:
     return [BlockDef.model_validate(json.loads(r["def_json"])) for r in rows]
 
 
-def mint_session_token(
-    agent_id: str,
-    jwt_key: str,
-    *,
-    role: Optional[str] = None,
-    session_id: Optional[str] = None,
-) -> str:
+def mint_session_token(agent_id: str, jwt_key: str, *, role: Optional[str] = None) -> str:
     now = int(time.time())
     payload: dict[str, Any] = {
         "sub": agent_id,
@@ -123,52 +117,12 @@ def mint_session_token(
     }
     if role is not None:
         payload["role"] = role
-    if session_id is not None:
-        payload["jti"] = session_id
     return jwt.encode(payload, jwt_key, algorithm=JWT_ALGORITHM)
 
 
-def set_agent_secret(conn: sqlite3.Connection, agent_id: str, secret: str, enrolled_at: str) -> None:
-    """Enrol ``agent_id`` with ``secret``. A changed secret ends every session
-    issued under the old one (and its lease); the same secret keeps them."""
-    row = conn.execute("SELECT secret FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
-    if row is None:
-        conn.execute(
-            "INSERT INTO agents(agent_id, secret, enrolled_at, active) VALUES (?, ?, ?, 0)",
-            (agent_id, secret, enrolled_at),
-        )
-    elif hmac.compare_digest(str(row["secret"]), secret):
-        conn.execute("UPDATE agents SET enrolled_at = ? WHERE agent_id = ?", (enrolled_at, agent_id))
-    else:
-        conn.execute(
-            "UPDATE agents SET secret = ?, enrolled_at = ?, active = 0, active_until = NULL, "
-            "session_id = NULL WHERE agent_id = ?",
-            (secret, enrolled_at, agent_id),
-        )
-    conn.commit()
-
-
-def is_current_session(conn: sqlite3.Connection, agent_id: str, session_id: Optional[str]) -> bool:
-    """True only while ``session_id`` is the agent's current session: a new
-    login replaces it and re-enrolment clears it."""
-    if not session_id:
-        return False
-    row = conn.execute("SELECT session_id FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
-    return row is not None and row["session_id"] is not None and hmac.compare_digest(
-        str(row["session_id"]), str(session_id)
-    )
-
-
-def release_agent(conn: sqlite3.Connection, agent_id: str, session_id: Optional[str]) -> None:
-    """End an agent's hold on the single-agent lock when the socket that closed
-    belonged to its current session; a stale session releases nothing."""
-    if not session_id:
-        return
-    conn.execute(
-        "UPDATE agents SET active = 0, active_until = NULL, session_id = NULL "
-        "WHERE agent_id = ? AND session_id = ?",
-        (agent_id, session_id),
-    )
+def release_agent(conn: sqlite3.Connection, agent_id: str) -> None:
+    """End an agent's hold on the single-agent lock (its sync socket closed)."""
+    conn.execute("UPDATE agents SET active = 0, active_until = NULL WHERE agent_id = ?", (agent_id,))
     conn.commit()
 
 
@@ -229,14 +183,13 @@ def verify_and_grant(
         return None, 409, "single-agent limit: another agent is active"
 
     lease_end = datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS)
-    session_id = secrets.token_hex(16)
     conn.execute(
-        "UPDATE agents SET active = 1, active_until = ?, session_id = ? WHERE agent_id = ?",
-        (lease_end.isoformat(), session_id, proof.agent_id),
+        "UPDATE agents SET active = 1, active_until = ? WHERE agent_id = ?",
+        (lease_end.isoformat(), proof.agent_id),
     )
     conn.commit()
 
-    token = mint_session_token(proof.agent_id, jwt_key, session_id=session_id)
+    token = mint_session_token(proof.agent_id, jwt_key)
     grant = SessionGrant(
         session_token=token,
         memory_dump=_load_memory_dump(conn),
