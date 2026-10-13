@@ -42,6 +42,10 @@ def _resolve_db_path(db_path: Optional[str], data_dir: Optional[str]) -> str:
     return str(Path(base) / "hive.db")
 
 
+#: Largest command payload /message stores (serialized JSON bytes).
+MESSAGE_PAYLOAD_MAX_BYTES = 64 * 1024
+
+
 class MessageBody(BaseModel):
     target_agent_id: str
     payload: dict[str, Any]
@@ -95,7 +99,9 @@ def create_app(
     async def auth_challenge(agent_id: str, request: Request):
         db: sqlite3.Connection = app.state.db
         client = request.client.host if request.client else "unknown"
-        if not app.state.rate_limiter.allow(f"agent:{agent_id}", f"client:{client}"):
+        # Unauthenticated: charged to its sender only. Charging the agent id it
+        # names would let anyone spend that agent's budget and lock it out.
+        if not app.state.rate_limiter.allow(f"client:{client}"):
             raise HTTPException(status_code=429, detail="rate limit exceeded")
         challenge = hive_auth.issue_challenge(db, agent_id)
         return challenge.model_dump(mode="json")
@@ -112,12 +118,18 @@ def create_app(
         body: MessageBody,
         claims: dict[str, Any] = Depends(bearer_claims),
     ):
-        _ = claims
+        # A stored message reaches its target as a command: admin only, the
+        # same rule /admin/blocks applies.
+        if claims.get("role") != "admin":
+            raise HTTPException(status_code=403, detail="admin role required")
+        payload = json.dumps(body.payload)
+        if len(payload.encode("utf-8")) > MESSAGE_PAYLOAD_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="message payload too large")
         db: sqlite3.Connection = app.state.db
         msg_id = str(uuid.uuid4())
         db.execute(
             "INSERT INTO messages(id, target_agent_id, payload, delivered) VALUES (?, ?, ?, 0)",
-            (msg_id, body.target_agent_id, json.dumps(body.payload)),
+            (msg_id, body.target_agent_id, payload),
         )
         db.commit()
         return {"id": msg_id, "status": "stored"}

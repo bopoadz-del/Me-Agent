@@ -146,7 +146,13 @@ def _hive_login() -> SessionGrant:
     agent_id = _require("AGENT_ID")
     secret = _require("AGENT_SECRET")
     with httpx.Client(base_url=hive_url, timeout=30.0) as client:
-        nonce = client.get("/auth/challenge", params={"agent_id": agent_id}).json()["nonce"]
+        challenge = client.get("/auth/challenge", params={"agent_id": agent_id})
+        if challenge.status_code != 200:
+            raise RuntimeError(f"hive challenge refused: {challenge.status_code}")
+        try:
+            nonce = str(challenge.json()["nonce"])
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError("hive challenge malformed: no nonce") from exc
         proof = hmac.new(secret.encode(), nonce.encode(), hashlib.sha256).hexdigest()
         response = client.post(
             "/auth/prove",
