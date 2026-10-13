@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: hive/Dockerfile
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     environment:
       HIVE_JWT_KEY: ${HIVE_JWT_KEY}
       DATA_DIR: /data
@@ -66,7 +66,7 @@ services:
       context: .
       dockerfile: agent/Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       AGENT_ID: ${AGENT_ID:-agent-1}
       AGENT_API_TOKEN: ${AGENT_API_TOKEN}
