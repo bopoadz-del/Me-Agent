@@ -6,9 +6,56 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to the same branch or PR cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    name: Classify the change
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        # Docs-only = every changed file is Markdown (or under docs/), except
+        # KNOWN_INCOMPLETE.md, which the gates read. Anything else, or a diff
+        # that cannot be computed, runs the full suite.
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          code=true
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$BASE" HEAD)
+            if [ -n "$files" ] \
+               && ! echo "$files" | grep -v -E '(^docs/|\.md$)' | grep -q . \
+               && ! echo "$files" | grep -q -x 'KNOWN_INCOMPLETE.md'; then
+              code=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "full suite: $code"
+
+  docs-only-detect:
+    name: Docs-only change (stub + secret scan)
+    needs: changes
+    if: needs.changes.outputs.code == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: make detect
+
   phase-a:
     name: Phase A gates
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     env:
       TEST_MODE: "true"
@@ -51,6 +98,8 @@ jobs:
 
   phase-b-live-e2e:
     name: Phase B live E2E (spec 11.4 step 7)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -108,6 +157,8 @@ jobs:
 
   phase-b-registered-skip:
     name: Phase B registered skip
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
