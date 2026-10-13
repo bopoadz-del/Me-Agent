@@ -79,9 +79,15 @@ def create_app(
             raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL)
         token = authorization.split(" ", 1)[1].strip()
         try:
-            return jwt.decode(token, app.state.jwt_key, algorithms=[hive_auth.JWT_ALGORITHM])
+            claims = jwt.decode(token, app.state.jwt_key, algorithms=[hive_auth.JWT_ALGORITHM])
         except Exception as exc:
             raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL) from exc
+        # An agent's token is good only while it is that agent's current session.
+        if claims.get("role") != "admin" and not hive_auth.is_current_session(
+            app.state.db, str(claims.get("sub")), claims.get("jti")
+        ):
+            raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL)
+        return claims
 
     async def _publish(message: dict[str, Any]) -> None:
         broker = getattr(app.state, "test_broker", None)
@@ -168,6 +174,7 @@ def create_app(
         await websocket.accept()
         db: sqlite3.Connection = app.state.db
         agent_id: Optional[str] = None
+        session_id: Optional[str] = None
         try:
             raw = await asyncio.wait_for(
                 websocket.receive_text(), timeout=WS_AUTH_TIMEOUT_SECONDS
@@ -183,6 +190,7 @@ def create_app(
                 return
             claims = jwt.decode(token, app.state.jwt_key, algorithms=[hive_auth.JWT_ALGORITHM])
             agent_id = str(claims["sub"])
+            session_id = claims.get("jti")
         except Exception:
             await websocket.close(code=4401)
             return
@@ -190,6 +198,11 @@ def create_app(
         try:
             while True:
                 text = await websocket.receive_text()
+                # Checked on every frame: a rotated secret or a newer login ends
+                # this session even while its socket is open.
+                if not hive_auth.is_current_session(db, agent_id, session_id):
+                    await websocket.close(code=4401)
+                    return
                 data = json.loads(text)
                 msg = HiveMessage.model_validate(data)
                 if msg.session_id != agent_id:
@@ -235,7 +248,8 @@ def create_app(
             return
         finally:
             # The session is over: the agent no longer holds the single-agent lock.
-            hive_auth.release_agent(db, agent_id)
+            if agent_id is not None:
+                hive_auth.release_agent(db, agent_id, session_id)
 
     @app.on_event("shutdown")
     async def _shutdown() -> None:

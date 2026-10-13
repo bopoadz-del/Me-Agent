@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from common.storage.db import open_db
-from hive.auth import mint_admin_token, require_jwt_key
+from hive.auth import mint_admin_token, require_jwt_key, set_agent_secret
 from hive.blocks import load_block_files, upsert_blocks
 
 
@@ -34,20 +34,7 @@ def enroll_agent(
     conn = open_db(path)
     secret = secrets.token_hex(32)
     now = datetime.now(timezone.utc).isoformat()
-    existing = conn.execute(
-        "SELECT agent_id FROM agents WHERE agent_id = ?", (agent_id,)
-    ).fetchone()
-    if existing is not None:
-        conn.execute(
-            "UPDATE agents SET secret = ?, enrolled_at = ?, active = 0 WHERE agent_id = ?",
-            (secret, now, agent_id),
-        )
-    else:
-        conn.execute(
-            "INSERT INTO agents(agent_id, secret, enrolled_at, active) VALUES (?, ?, ?, 0)",
-            (agent_id, secret, now),
-        )
-    conn.commit()
+    set_agent_secret(conn, agent_id, secret, now)
     conn.close()
     return secret
 

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from common.logging import get_logger, log_event
 from common.storage.db import open_db
+from hive.auth import set_agent_secret
 
 
 def _logger() -> logging.Logger:
@@ -43,20 +44,7 @@ def main() -> int:
         return 1
     conn = open_db(str(data_dir / "hive.db"))
     now = datetime.now(timezone.utc).isoformat()
-    existing = conn.execute(
-        "SELECT 1 FROM agents WHERE agent_id = ?", (agent_id,)
-    ).fetchone()
-    if existing is not None:
-        conn.execute(
-            "UPDATE agents SET secret = ?, enrolled_at = ? WHERE agent_id = ?",
-            (secret, now, agent_id),
-        )
-    else:
-        conn.execute(
-            "INSERT INTO agents(agent_id, secret, enrolled_at, active) VALUES (?, ?, ?, 0)",
-            (agent_id, secret, now),
-        )
-    conn.commit()
+    set_agent_secret(conn, agent_id, secret, now)
     conn.close()
     log_event(log, "INFO", f"enrolled {agent_id}", metrics={"enrolled": 1.0})
     return 0
