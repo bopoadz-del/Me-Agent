@@ -230,9 +230,3 @@ def create_app(
 
     return app
 
-
-try:
-    app = create_app()
-except Exception:
-    # Allow import without env during tooling; create_app used by harness.
-    app = FastAPI(title="self-agent-hive-unconfigured")

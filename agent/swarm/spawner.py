@@ -54,6 +54,10 @@ def _child_llm():
 
 
 def _execute_harness_block(block: BlockDef, step: PlanStep) -> dict[str, Any]:
+    """Test-harness markers, honoured only under TEST_MODE=true: in production a
+    block prompt must never be able to hang a worker or read the env keys."""
+    if os.environ.get("TEST_MODE", "").lower() != "true":
+        return {}
     prompt = block.system_prompt_template
     if "TEST_HARNESS_SLEEPER" in prompt:
         time.sleep(10)
