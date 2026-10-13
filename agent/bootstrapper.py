@@ -25,6 +25,7 @@ from agent.orchestrator.engine import HeadlessOrchestrator, disk_over_limit
 from agent.swarm.registry import BlockRegistry
 from agent.swarm.spawner import SubAgentSpawner
 from agent.swarm.tools import intake_evidence
+from common.http_limits import REQUEST_BODY_MAX_BYTES, BodySizeLimit
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
 from agent.model_server import ModelServerGate
 from common.models.llm_client import MockLLMClient, OllamaClient, configured_model
@@ -223,6 +224,8 @@ def _build_runtime(store: LocalStore, grant: Optional[SessionGrant] = None) -> d
 def _create_api(runtime: dict[str, Any]) -> FastAPI:
     api_token = _require("AGENT_API_TOKEN")
     app = FastAPI(title="self-agent")
+    # Bounded before routing: no body over the cap is read, authenticated or not.
+    app.add_middleware(BodySizeLimit, max_bytes=REQUEST_BODY_MAX_BYTES)
 
     def _auth(authorization: Optional[str] = Header(default=None)) -> None:
         if not authorization or not authorization.startswith("Bearer "):

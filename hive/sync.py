@@ -7,6 +7,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from pydantic import ValidationError
+
 from common.models.schemas import INPUT_BOUNDS, HiveMessage, MemoryDelta, SyncConflict
 from common.storage.db import embedding_dim
 
@@ -253,27 +255,59 @@ def heartbeat_response(
     return messages
 
 
+#: Longest memory key the hive stores.
+MEMORY_KEY_MAX_CHARS = 256
+
+
+def admitted_clock(conn: sqlite3.Connection, session_id: str, agent_clock: dict[str, Any]) -> dict[str, int]:
+    """An agent advances its own component; every other component is capped at
+    what the hive has issued, so no clock claims events that never happened."""
+    issued = hive_vector_clock(conn)
+    out: dict[str, int] = {}
+    for node, value in (agent_clock or {}).items():
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            continue
+        out[str(node)] = value if node == session_id else min(value, issued.get(node, 0))
+    return out
+
+
 def handle_agent_delta(
     conn: sqlite3.Connection,
     session_id: str,
     payload: dict[str, Any],
     agent_clock: dict[str, int],
 ) -> list[HiveMessage]:
-    key = payload["key"]
+    key = payload.get("key")
     operation = payload.get("operation", "upsert")
     value = payload.get("value")
     embedding = payload.get("embedding")
-    max_bytes = int(INPUT_BOUNDS["max_memory_value_kb"]) * 1024
-    if len(json.dumps(value).encode("utf-8")) > max_bytes:
-        # Not stored; the agent is told why rather than disconnected.
+    # Stored only if it is a delta the grant can serve back: the MemoryDelta model.
+    refused: Optional[str] = None
+    if not isinstance(key, str) or not 1 <= len(key) <= MEMORY_KEY_MAX_CHARS:
+        refused = f"memory key must be 1-{MEMORY_KEY_MAX_CHARS} characters"
+    else:
+        try:
+            MemoryDelta(
+                origin=session_id, vector_clock={session_id: 1}, operation=operation,
+                key=key, value=value, embedding=embedding,
+            )
+        except ValidationError as exc:
+            refused = f"malformed memory delta: {exc.errors()[0].get('msg', 'invalid')}"
+    if refused is None:
+        max_bytes = int(INPUT_BOUNDS["max_memory_value_kb"]) * 1024
+        if len(json.dumps(value).encode("utf-8")) > max_bytes:
+            refused = f"memory value too large (over {max_bytes} bytes)"
+    if refused is not None:
+        # Not stored; the agent is told why and the socket stays up.
         return [
             HiveMessage(
                 msg_type="ack",
                 session_id=session_id,
-                payload={"key": key, "refused": f"memory value too large (over {max_bytes} bytes)"},
+                payload={"key": key if isinstance(key, str) else None, "refused": refused},
                 vector_clock=hive_vector_clock(conn),
             )
         ]
+    agent_clock = admitted_clock(conn, session_id, agent_clock)
     hive_state = latest_state_for_key(conn, key)
 
     if hive_state is None:
