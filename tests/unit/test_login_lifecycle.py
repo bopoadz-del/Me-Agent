@@ -42,9 +42,8 @@ def test_a_second_agent_is_locked_out_while_the_first_holds_the_lease(hive_db):
 
 def test_the_lock_clears_when_the_holder_disconnects(hive_db):
     conn, secrets = hive_db
-    grant = _login(conn, "a", secrets["a"])[0]
-    session_id = jwt.decode(grant.session_token, KEY, algorithms=[hive_auth.JWT_ALGORITHM])["jti"]
-    hive_auth.release_agent(conn, "a", session_id)
+    _login(conn, "a", secrets["a"])
+    hive_auth.release_agent(conn, "a")
     assert _login(conn, "b", secrets["b"])[1] == 200
 
 

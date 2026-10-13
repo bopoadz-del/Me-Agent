@@ -127,11 +127,6 @@ class LocalStore:
         )
         self.conn.commit()
 
-    def mission_exists(self, mission_id: str) -> bool:
-        """True when a mission with this id has been stored (any status)."""
-        row = self.conn.execute("SELECT 1 FROM missions WHERE mission_id = ?", (mission_id,)).fetchone()
-        return row is not None
-
     def get_mission_result(self, mission_id: str) -> Optional[dict[str, Any]]:
         """Return the stored ExecutionResult dump, or None if the mission has not finished."""
         row = self.conn.execute(

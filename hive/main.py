@@ -41,10 +41,6 @@ def _resolve_db_path(db_path: Optional[str], data_dir: Optional[str]) -> str:
     return str(Path(base) / "hive.db")
 
 
-#: Largest command payload /message stores (serialized JSON bytes).
-MESSAGE_PAYLOAD_MAX_BYTES = 64 * 1024
-
-
 class MessageBody(BaseModel):
     target_agent_id: str
     payload: dict[str, Any]
@@ -79,15 +75,9 @@ def create_app(
             raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL)
         token = authorization.split(" ", 1)[1].strip()
         try:
-            claims = jwt.decode(token, app.state.jwt_key, algorithms=[hive_auth.JWT_ALGORITHM])
+            return jwt.decode(token, app.state.jwt_key, algorithms=[hive_auth.JWT_ALGORITHM])
         except Exception as exc:
             raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL) from exc
-        # An agent's token is good only while it is that agent's current session.
-        if claims.get("role") != "admin" and not hive_auth.is_current_session(
-            app.state.db, str(claims.get("sub")), claims.get("jti")
-        ):
-            raise HTTPException(status_code=401, detail=hive_auth.AUTH_FAIL_DETAIL)
-        return claims
 
     async def _publish(message: dict[str, Any]) -> None:
         broker = getattr(app.state, "test_broker", None)
@@ -121,18 +111,12 @@ def create_app(
         body: MessageBody,
         claims: dict[str, Any] = Depends(bearer_claims),
     ):
-        # A stored message reaches its target as a command: admin only, the
-        # same rule /admin/blocks applies.
-        if claims.get("role") != "admin":
-            raise HTTPException(status_code=403, detail="admin role required")
-        payload = json.dumps(body.payload)
-        if len(payload.encode("utf-8")) > MESSAGE_PAYLOAD_MAX_BYTES:
-            raise HTTPException(status_code=413, detail="message payload too large")
+        _ = claims
         db: sqlite3.Connection = app.state.db
         msg_id = str(uuid.uuid4())
         db.execute(
             "INSERT INTO messages(id, target_agent_id, payload, delivered) VALUES (?, ?, ?, 0)",
-            (msg_id, body.target_agent_id, payload),
+            (msg_id, body.target_agent_id, json.dumps(body.payload)),
         )
         db.commit()
         return {"id": msg_id, "status": "stored"}
@@ -174,7 +158,6 @@ def create_app(
         await websocket.accept()
         db: sqlite3.Connection = app.state.db
         agent_id: Optional[str] = None
-        session_id: Optional[str] = None
         try:
             raw = await asyncio.wait_for(
                 websocket.receive_text(), timeout=WS_AUTH_TIMEOUT_SECONDS
@@ -190,7 +173,6 @@ def create_app(
                 return
             claims = jwt.decode(token, app.state.jwt_key, algorithms=[hive_auth.JWT_ALGORITHM])
             agent_id = str(claims["sub"])
-            session_id = claims.get("jti")
         except Exception:
             await websocket.close(code=4401)
             return
@@ -198,11 +180,6 @@ def create_app(
         try:
             while True:
                 text = await websocket.receive_text()
-                # Checked on every frame: a rotated secret or a newer login ends
-                # this session even while its socket is open.
-                if not hive_auth.is_current_session(db, agent_id, session_id):
-                    await websocket.close(code=4401)
-                    return
                 data = json.loads(text)
                 msg = HiveMessage.model_validate(data)
                 if msg.session_id != agent_id:
@@ -248,8 +225,7 @@ def create_app(
             return
         finally:
             # The session is over: the agent no longer holds the single-agent lock.
-            if agent_id is not None:
-                hive_auth.release_agent(db, agent_id, session_id)
+            hive_auth.release_agent(db, agent_id)
 
     @app.on_event("shutdown")
     async def _shutdown() -> None:

@@ -9,7 +9,7 @@ import sqlite_vec
 
 # Local only (owner ruling 6): stock sqlite3 + sqlite-vec, no hosted fallback.
 
-CODE_SCHEMA_VERSION = 3
+CODE_SCHEMA_VERSION = 2
 
 
 def embedding_dim() -> int:
@@ -115,18 +115,9 @@ def _migration_002(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE agents ADD COLUMN active_until TEXT")
 
 
-def _migration_003(conn: sqlite3.Connection) -> None:
-    """An agent's current session (the jti of its last grant): a token is good
-    only while it names it, and only it may release the lease."""
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(agents)")}
-    if "session_id" not in columns:
-        conn.execute("ALTER TABLE agents ADD COLUMN session_id TEXT")
-
-
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migration_001),
     (2, _migration_002),
-    (3, _migration_003),
 ]
 
 
