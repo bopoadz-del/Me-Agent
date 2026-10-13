@@ -26,21 +26,28 @@ JWT_ALGORITHM = "HS256"
 
 
 class ChallengeRateLimiter:
-    """Sliding-window limiter: 10 challenges per minute per agent_id."""
+    """Sliding-window limiter: CHALLENGE_RATE_LIMIT challenges per window per
+    key. A request is charged to every key it names (the agent_id it claims
+    and the client address it comes from), and refused when any key is spent:
+    rotating agent ids from one address does not reset the budget."""
 
     def __init__(self, limit: int = CHALLENGE_RATE_LIMIT, window: float = CHALLENGE_RATE_WINDOW) -> None:
         self.limit = limit
         self.window = window
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
-    def allow(self, agent_id: str) -> bool:
+    def allow(self, *keys: str) -> bool:
         now = time.monotonic()
-        q = self._hits[agent_id]
-        while q and (now - q[0]) > self.window:
-            q.popleft()
-        if len(q) >= self.limit:
+        for stale in [k for k, q in self._hits.items() if not q or now - q[-1] > self.window]:
+            del self._hits[stale]  # forget idle keys: the table stays bounded
+        queues = [self._hits[k] for k in keys]
+        for q in queues:
+            while q and (now - q[0]) > self.window:
+                q.popleft()
+        if any(len(q) >= self.limit for q in queues):
             return False
-        q.append(now)
+        for q in queues:
+            q.append(now)
         return True
 
 
@@ -54,7 +61,10 @@ def require_jwt_key(jwt_key: Optional[str]) -> str:
 
 def issue_challenge(conn: sqlite3.Connection, agent_id: str) -> AuthChallenge:
     nonce = secrets.token_hex(32)
-    expires_at = datetime.now(timezone.utc) + timedelta(seconds=NONCE_TTL_SECONDS)
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(seconds=NONCE_TTL_SECONDS)
+    # Prune as we go: a used or expired nonce can never be redeemed again.
+    conn.execute("DELETE FROM nonces WHERE used = 1 OR expires_at < ?", (now.isoformat(),))
     conn.execute(
         "INSERT INTO nonces(nonce, agent_id, expires_at, used) VALUES (?, ?, ?, 0)",
         (nonce, agent_id, expires_at.isoformat()),
