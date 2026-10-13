@@ -1044,6 +1044,11 @@ OPERATIONAL_CONSTRAINTS = {
     "max_subagent_processes": 8,
     "subagent_default_timeout_sec": 60,
     "mission_queue_max_depth": 100,
+    # Input bounds (common.models.schemas.INPUT_BOUNDS):
+    "max_mission_text_chars": 20_000,
+    "max_evidence_items": 50,
+    "max_evidence_file_mb": 50,
+    "max_memory_value_kb": 256,
 }
 ```
 
@@ -1056,6 +1061,10 @@ Each constraint names its enforcement point, and each enforcement point has a te
 | `max_subagent_processes` | spawner semaphore | `test_spawner_caps_concurrency` |
 | `mission_queue_max_depth` | mission API (429) | `test_queue_saturation_returns_429` |
 | log rotation | `get_logger` handler config | `test_logger_rotates` (small limit override) |
+| `max_disk_gb` (hive-sent missions) | `CommsLink.handle_command`, before intake | `test_a_hive_sent_mission_is_refused_when_the_disk_limit_is_reached` |
+| `max_mission_text_chars`, `max_evidence_items` | `MissionProfile` (every entry point) + mission API body (422) | `test_size_limits.py` |
+| `max_evidence_file_mb` | evidence intake, before any copy | `test_an_intake_file_over_the_bound_is_refused_before_any_copy` |
+| `max_memory_value_kb` | hive `memory_delta` handler (not stored; reason sent back) | `test_a_memory_value_over_the_bound_is_not_stored` |
 
 A constraint present in the dict but not wired to an enforcement point is a build
 failure.

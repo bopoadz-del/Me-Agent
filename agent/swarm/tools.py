@@ -9,6 +9,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
+from common.logging import OPERATIONAL_CONSTRAINTS
 from common.models.schemas import require_mission_id
 
 _OPS = {
@@ -88,6 +89,9 @@ def intake_evidence(items: list[dict[str, Any]], mission_id: str) -> list[dict[s
             continue
         if not _under(real, intake) or not real.is_file():
             raise PermissionError(f"evidence not in an intake directory: {path}")
+        max_bytes = int(OPERATIONAL_CONSTRAINTS["max_evidence_file_mb"]) * 1024 * 1024
+        if real.stat().st_size > max_bytes:
+            raise PermissionError(f"evidence file larger than {max_bytes} bytes: {path}")
         target_dir = (allowed[0] / require_mission_id(mission_id)).resolve()
         target = (target_dir / real.name).resolve()
         if target_dir.parent != allowed[0] or target.parent != target_dir:

@@ -36,9 +36,12 @@ _RUNTIME: dict[str, Any] = {}
 
 
 class MissionCreateBody(BaseModel):
-    natural_language: str
+    # The MissionProfile bounds, checked here too so the API answers 422.
+    natural_language: str = Field(max_length=OPERATIONAL_CONSTRAINTS["max_mission_text_chars"])
     domain_hint: Optional[str] = None
-    attached_evidence: list[dict[str, str]] = Field(default_factory=list)
+    attached_evidence: list[dict[str, str]] = Field(
+        default_factory=list, max_length=OPERATIONAL_CONSTRAINTS["max_evidence_items"]
+    )
     required_confidence: float = 0.9
     max_cost_usd: float = 1.0
     priority: int = 5

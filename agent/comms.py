@@ -7,6 +7,7 @@ from collections import deque
 from typing import Any, Callable, Optional
 
 from common.logging import OPERATIONAL_CONSTRAINTS, get_logger
+from agent.orchestrator.engine import disk_over_limit
 from agent.swarm.tools import intake_evidence
 from common.models.schemas import ExecutionResult, MissionProfile, StepOutput
 
@@ -86,6 +87,9 @@ class CommsLink:
             raw = payload.get("profile") or payload
             profile = MissionProfile.model_validate(raw)
             try:
+                # The disk limit POST /mission applies holds for a hive-sent mission too.
+                if disk_over_limit(os.environ.get("DATA_DIR", "/data")):
+                    raise PermissionError("disk limit exceeded")
                 # A new mission takes a new id: reusing one would overwrite that
                 # mission's state, result and evidence directory.
                 if self._mission_id_in_use(profile.mission_id):

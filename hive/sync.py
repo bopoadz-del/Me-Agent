@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 from pydantic import ValidationError
 
-from common.models.schemas import HiveMessage, MemoryDelta, SyncConflict
+from common.models.schemas import INPUT_BOUNDS, HiveMessage, MemoryDelta, SyncConflict
 from common.storage.db import embedding_dim
 
 
@@ -293,6 +293,10 @@ def handle_agent_delta(
             )
         except ValidationError as exc:
             refused = f"malformed memory delta: {exc.errors()[0].get('msg', 'invalid')}"
+    if refused is None:
+        max_bytes = int(INPUT_BOUNDS["max_memory_value_kb"]) * 1024
+        if len(json.dumps(value).encode("utf-8")) > max_bytes:
+            refused = f"memory value too large (over {max_bytes} bytes)"
     if refused is not None:
         # Not stored; the agent is told why and the socket stays up.
         return [
