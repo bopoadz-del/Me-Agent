@@ -1,0 +1,48 @@
+"""The red-proof selector and verdict are general: test files come from the
+diff's paths, outcomes from the junit report; nothing names a PR or a test."""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("red_proof", ROOT / "scripts" / "red_proof.py")
+red_proof = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(red_proof)
+
+
+def test_only_test_modules_under_tests_are_selected():
+    paths = [
+        "agent/comms.py",
+        "tests/unit/test_a.py",
+        "tests/integration/test_b.py",
+        "tests/conftest.py",
+        "tests/fixtures/data.json",
+        "scripts/test_helper.py",
+        "tests/unit/helpers.py",
+        "tests/unit/test_a.py",
+    ]
+    assert red_proof.changed_test_files(paths) == ["tests/integration/test_b.py", "tests/unit/test_a.py"]
+
+
+def test_a_change_with_no_test_file_selects_nothing():
+    assert red_proof.changed_test_files(["agent/comms.py", "README.md"]) == []
+
+
+def test_outcomes_read_every_result_kind(tmp_path):
+    xml = tmp_path / "r.xml"
+    xml.write_text(
+        """<testsuites><testsuite>
+        <testcase classname="tests.unit.test_x" name="test_pass"/>
+        <testcase classname="tests.unit.test_x" name="test_fail"><failure message="x"/></testcase>
+        <testcase classname="tests.unit.test_x" name="test_err"><error message="x"/></testcase>
+        <testcase classname="tests.unit.test_x" name="test_skip"><skipped message="x"/></testcase>
+        </testsuite></testsuites>""",
+        encoding="utf-8",
+    )
+    assert red_proof.outcomes(str(xml)) == {
+        "tests.unit.test_x::test_pass": "passed",
+        "tests.unit.test_x::test_fail": "failed",
+        "tests.unit.test_x::test_err": "error",
+        "tests.unit.test_x::test_skip": "skipped",
+    }
