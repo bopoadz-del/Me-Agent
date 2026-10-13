@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11.16-slim@sha256:e41613d42d4891e4930f79523f93f81bbc7632584ec65e36ab055f41a800b41e
 
 WORKDIR /app
 
@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r /app/requirements.txt
 
 COPY common /app/common
 COPY hive /app/hive
@@ -28,7 +28,7 @@ COPY VERSION /app/VERSION
 RUN chmod +x /app/scripts/hive_docker_entrypoint.sh \
     && useradd --create-home --uid 1000 agent \
     && mkdir -p /data \
-    && chown -R agent:agent /data /app
+    && chown -R agent:agent /data
 
 ENV DATA_DIR=/data
 ENV PYTHONPATH=/app

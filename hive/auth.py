@@ -228,6 +228,11 @@ def verify_and_grant(
     if other is not None:
         return None, 409, "single-agent limit: another agent is active"
 
+    # Everything the grant serves is built first: a grant that cannot be built
+    # takes no lease, so it never locks the agent (or anyone) out.
+    memory_dump = _load_memory_dump(conn)
+    blocks = _load_blocks(conn)
+
     lease_end = datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS)
     session_id = secrets.token_hex(16)
     conn.execute(
@@ -237,9 +242,5 @@ def verify_and_grant(
     conn.commit()
 
     token = mint_session_token(proof.agent_id, jwt_key, session_id=session_id)
-    grant = SessionGrant(
-        session_token=token,
-        memory_dump=_load_memory_dump(conn),
-        blocks=_load_blocks(conn),
-    )
+    grant = SessionGrant(session_token=token, memory_dump=memory_dump, blocks=blocks)
     return grant, 200, "ok"
