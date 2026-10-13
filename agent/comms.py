@@ -70,6 +70,13 @@ class CommsLink:
         with self._lock:
             return mission_id in self._waiting or any(p.mission_id == mission_id for p in self.queue)
 
+    def _mission_id_in_use(self, mission_id: str) -> bool:
+        if self.is_queued(mission_id):
+            return True
+        store = getattr(self.orchestrator, "store", None)
+        exists = getattr(store, "mission_exists", None)
+        return bool(exists is not None and exists(mission_id))
+
     def queue_depth(self) -> int:
         with self._lock:
             return len(self.queue)
@@ -83,6 +90,10 @@ class CommsLink:
                 # The disk limit POST /mission applies holds for a hive-sent mission too.
                 if disk_over_limit(os.environ.get("DATA_DIR", "/data")):
                     raise PermissionError("disk limit exceeded")
+                # A new mission takes a new id: reusing one would overwrite that
+                # mission's state, result and evidence directory.
+                if self._mission_id_in_use(profile.mission_id):
+                    raise PermissionError(f"mission id already used: {profile.mission_id}")
                 # Ruling 1: hive-sent evidence enters the whitelist the same way.
                 profile.attached_evidence = intake_evidence(
                     profile.attached_evidence, profile.mission_id

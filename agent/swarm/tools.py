@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from common.logging import OPERATIONAL_CONSTRAINTS
+from common.models.schemas import require_mission_id
 
 _OPS = {
     ast.Add: op.add,
@@ -91,9 +92,11 @@ def intake_evidence(items: list[dict[str, Any]], mission_id: str) -> list[dict[s
         max_bytes = int(OPERATIONAL_CONSTRAINTS["max_evidence_file_mb"]) * 1024 * 1024
         if real.stat().st_size > max_bytes:
             raise PermissionError(f"evidence file larger than {max_bytes} bytes: {path}")
-        target_dir = allowed[0] / Path(mission_id).name
+        target_dir = (allowed[0] / require_mission_id(mission_id)).resolve()
+        target = (target_dir / real.name).resolve()
+        if target_dir.parent != allowed[0] or target.parent != target_dir:
+            raise PermissionError(f"evidence copy would leave its mission directory: {path}")
         target_dir.mkdir(parents=True, exist_ok=True)
-        target = target_dir / real.name
         shutil.copyfile(real, target)
         out.append({**item, "path": str(target.resolve())})
     return out
